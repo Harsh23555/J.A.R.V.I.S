@@ -1,0 +1,26 @@
+# Virtual environments & dependencies
+venv/
+backend/venv/
+node_modules/
+frontend/node_modules/
+scripts/node_modules/
+__pycache__/
+*.pyc
+*.pyo
+
+# Environment & secrets
+.env
+.env.local
+
+# Local databases & session data
+*.db
+*.sqlite
+*.sqlite3
+whatsapp_session/
+backend/uploads/
+
+# Build outputs & logs
+frontend/dist/
+*.log
+.DS_Store
+Thumbs.db

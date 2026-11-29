@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J.A.R.V.I.S — Windows Desktop AI Personal Assistant</title>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #040611; --bg2: #0a0f24;
+      --surface: rgba(255,255,255,0.045); --surface2: rgba(255,255,255,0.08);
+      --border: rgba(56,189,248,0.16); --text: #e2e8f0; --muted: #8494a7;
+      --accent: #7c3aed; --accent2: #06b6d4;
+      --positive: #00ff88; --negative: #ff4466; --warn: #f59e0b;
+      --radius: 12px; --panel-w: 420px;
+    }
+    html, body { height: 100%; width: 100%; background: var(--bg); color: var(--text);
+      font-family: "Outfit", system-ui, sans-serif; overflow: hidden; }
+    body::before {
+      content: ""; position: fixed; inset: 0; z-index: 0;
+      background-image:
+        radial-gradient(circle at 20% 20%, rgba(6,182,212,0.09), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(124,58,237,0.09), transparent 45%),
+        linear-gradient(rgba(56,189,248,.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56,189,248,.03) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px; pointer-events: none;
+    }
+    #shell { position: relative; z-index: 1; display: grid; grid-template-rows: 54px 1fr;
+      grid-template-columns: 200px 1fr; height: 100vh; width: 100vw; }
+    /* Top Telemetry Bar */
+    .topbar { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 18px; background: rgba(6,10,25,0.85); backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border); }
+    .logo { font-size: 1.25rem; font-weight: 700; letter-spacing: .16em;
+      background: linear-gradient(135deg,#06b6d4,#7c3aed);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .widget-strip { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .hud-pill { background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
+      padding: 4px 11px; font-size: .74rem; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
+    .hud-pill-btn { cursor: pointer; transition: all .2s; }
+    .hud-pill-btn:hover { border-color: var(--accent2); background: var(--surface2); }
+    /* Sidebar Dock */
+    .sidebar { background: rgba(6,10,25,0.72); backdrop-filter: blur(18px);
+      border-right: 1px solid var(--border); padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+    .nav-btn { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px;
+      border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--muted);
+      font-family: inherit; font-size: .86rem; cursor: pointer; text-align: left; transition: all .2s; }
+    .nav-btn:hover { color: var(--text); background: var(--surface); }
+    .nav-btn.active { color: #fff; background: rgba(6,182,212,0.14); border-color: rgba(6,182,212,0.4); }
+    /* Main Workspace */
+    .workspace { position: relative; overflow-y: auto; padding: 18px 22px; }
+    .view-pane { display: none; height: 100%; }
+    .view-pane.active { display: flex; flex-direction: column; }
+    /* HUD & Brain View */
+    .hud-center { display: grid; grid-template-columns: 1fr 320px; gap: 16px; height: 100%; min-height: 0; }
+    .hud-main { display: flex; flex-direction: column; align-items: center; min-height: 0; }
+    .orb-wrap { position: relative; flex-shrink: 0; width: 210px; height: 210px; }
+    #orb-canvas { width: 100%; height: 100%; }
+    .status-label { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 2px; }
+    .status-listening { color: var(--accent2); } .status-thinking { color: var(--warn); } .status-speaking { color: var(--positive); }
+    .input-dock { display: flex; gap: 8px; width: 100%; max-width: 720px; margin-top: 10px; }
+    .mic-btn { height: 44px; padding: 0 14px; border-radius: 22px; border: 1.5px solid var(--accent2);
+      background: rgba(6,182,212,0.15); color: #fff; font-size: .84rem; font-weight: 600; cursor: pointer;
+      flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; transition: all .2s; }
+    .mic-btn.active, .mic-listening { background: rgba(6,182,212,0.32); animation: pulse-mic 1.2s infinite; }
+    .wake-pill-active { background: rgba(124,58,237,0.3) !important; border-color: #a78bfa !important; color: #e9d5ff !important; }
+    .voice-error-banner { width: 100%; max-width: 720px; margin-top: 6px; padding: 7px 12px; border-radius: 8px;
+      background: rgba(255,68,102,0.14); border: 1px solid rgba(255,68,102,0.45); color: #fda4af;
+      font-size: .8rem; display: none; }
+    .voice-error-banner.visible { display: block; }
+    @keyframes pulse-mic { 0%,100%{box-shadow:0 0 12px rgba(6,182,212,.4)} 50%{box-shadow:0 0 28px rgba(6,182,212,.9)} }
+    .chat-input { flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 14px; color: var(--text); font-family: inherit; font-size: .9rem; outline: none; }
+    .chat-input:focus { border-color: var(--accent2); }
+    #transcript { flex: 1; width: 100%; max-width: 720px; overflow-y: auto; margin-top: 12px;
+      display: flex; flex-direction: column; gap: 8px; padding-right: 4px; }
+    .transcript-row { display: flex; gap: 8px; align-items: flex-start; }
+    .t-text { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px 12px; font-size: .86rem; line-height: 1.5; white-space: pre-wrap; max-width: 90%; }
+    .transcript-assistant .t-text { background: rgba(124,58,237,0.1); border-color: rgba(124,58,237,0.28); }
+    .brain-sidebar { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+    /* Glass Cards & Shared UI */
+    .glass-card { background: var(--surface); backdrop-filter: blur(16px); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 14px; }
+    .card-title { font-size: .88rem; font-weight: 600; letter-spacing: .05em; color: var(--accent2);
+      margin-bottom: 10px; text-transform: uppercase; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .big-stat { font-size: 1.8rem; font-weight: 700; color: #fff; }
+    .kv-row, .list-row, .model-item { display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: .84rem; }
+    .scroll-list { max-height: 240px; overflow-y: auto; }
+    .inline-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; font-size: .82rem; }
+    input, select, textarea { background: rgba(0,0,0,0.35); border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 10px; color: var(--text); font-family: inherit; font-size: .84rem; width: 100%; }
+    .inline-form input, .inline-form select { width: auto; flex: 1; min-width: 120px; }
+    .j-btn { background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+      padding: 7px 13px; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: .8rem; transition: all .15s; }
+    .j-btn:hover { border-color: var(--accent2); }
+    .j-btn-primary { background: linear-gradient(135deg, rgba(6,182,212,0.35), rgba(124,58,237,0.35)); border-color: var(--accent2); }
+    .j-btn-danger { border-color: rgba(255,68,102,0.5); color: #ff8aa0; }
+    .j-btn-sm { padding: 4px 8px; font-size: .74rem; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .badge { padding: 2px 7px; border-radius: 999px; font-size: .7rem; font-weight: 600; }
+    .badge-ok { background: rgba(0,255,136,0.15); color: var(--positive); }
+    .badge-warn { background: rgba(245,158,11,0.18); color: var(--warn); }
+    .badge-accent { background: rgba(124,58,237,0.22); color: #c4b5fd; }
+    .badge-muted { background: var(--surface); color: var(--muted); }
+    .mono { font-family: "JetBrains Mono", monospace; font-size: .78rem; }
+    .muted, .muted-note { color: var(--muted); font-size: .78rem; }
+    .strike { text-decoration: line-through; color: var(--muted); }
+    .code-out { background: rgba(0,0,0,0.45); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-top: 8px; font-family: "JetBrains Mono", monospace; font-size: .78rem;
+      white-space: pre-wrap; max-height: 260px; overflow-y: auto; }
+    /* Modal */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(8px);
+      display: none; align-items: center; justify-content: center; z-index: 300; }
+    .modal-backdrop.open { display: flex; }
+    .modal-box { width: min(440px, 92vw); background: var(--bg2); border: 1px solid var(--accent2);
+      border-radius: 14px; padding: 20px; }
+    /* Legacy slide-out panels */
+    #stock-panel, #portfolio-panel, #analysis-panel, #build-panel {
+      position: fixed; top: 0; right: 0; bottom: 0; width: var(--panel-w); max-width: 100vw;
+      background: rgba(10,10,26,.96); backdrop-filter: blur(20px); border-left: 1px solid var(--border);
+      transform: translateX(100%); transition: transform .35s ease; display: flex; flex-direction: column; z-index: 200; }
+    .panel-visible { transform: translateX(0) !important; }
+    .panel-header { display: flex; align-items: center; gap: 10px; padding: 16px; border-bottom: 1px solid var(--border); }
+    .panel-title { flex: 1; font-weight: 600; }
+    .panel-close { background: none; border: none; color: var(--muted); font-size: 1rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="shell">
+    <header class="topbar">
+      <div class="logo">J.A.R.V.I.S <span class="muted" style="font-size:.7rem;letter-spacing:.08em">v3.0 OFFLINE</span></div>
+      <div class="widget-strip">
+        <span class="hud-pill" id="w-cpu">CPU: --%</span>
+        <span class="hud-pill" id="w-ram">RAM: --%</span>
+        <span class="hud-pill" id="w-model">Model: qwen2.5:3b</span>
+        <select class="hud-pill" id="w-model-select" title="Select active Ollama model" style="width:auto;padding:3px 8px;cursor:pointer">
+          <option value="qwen2.5:3b">qwen2.5:3b</option>
+        </select>
+        <span class="hud-pill" id="w-offline">Ollama: Checking...</span>
+        <button class="hud-pill hud-pill-btn" id="pill-market">📈 Markets</button>
+        <button class="hud-pill hud-pill-btn" id="pill-portfolio">💼 Portfolio</button>
+        <button class="hud-pill hud-pill-btn" id="pill-analyze">📊 Data</button>
+        <button class="hud-pill hud-pill-btn j-btn-danger" id="pill-estop">🛑 Stop</button>
+      </div>
+    </header>
+
+    <aside class="sidebar">
+      <button class="nav-btn active" data-view="hud">🧠 HUD &amp; Brain</button>
+      <button class="nav-btn" data-view="stocks">📈 Market Intelligence</button>
+      <button class="nav-btn" data-view="ai">🤖 Local AI Models</button>
+      <button class="nav-btn" data-view="assistant">📋 Personal Assistant</button>
+      <button class="nav-btn" data-view="memory">💾 Personal Memory</button>
+      <button class="nav-btn" data-view="voice">🎙 Voice Studio</button>
+      <button class="nav-btn" data-view="windows">🪟 Windows Control</button>
+      <button class="nav-btn" data-view="files">📁 File Manager</button>
+      <button class="nav-btn" data-view="monitor">📡 System Monitor</button>
+      <button class="nav-btn" data-view="coding">💻 AI Coding Studio</button>
+      <button class="nav-btn" data-view="data">📊 Data Analysis</button>
+      <button class="nav-btn" data-view="projects">🗂 Project Manager</button>
+      <button class="nav-btn" data-view="images">🖼 Image Studio</button>
+      <button class="nav-btn" data-view="research">🌐 Web Research</button>
+      <button class="nav-btn" data-view="tasks">⚡ Task Planner</button>
+    </aside>
+
+    <main class="workspace">
+      <section class="view-pane active" id="view-hud">
+        <div class="hud-center">
+          <div class="hud-main">
+            <div class="orb-wrap"><canvas id="orb-canvas"></canvas></div>
+            <canvas id="voice-viz" width="320" height="32" style="width:320px;height:32px;margin-top:2px;border-radius:8px;background:rgba(6,182,212,0.05);border:1px solid rgba(56,189,248,0.12)"></canvas>
+            <div class="status-label" id="status-label">Idle · Click Mic to start hands-free conversation</div>
+            <div class="voice-error-banner" id="voice-error-banner"></div>
+            <div class="input-dock">
+              <button class="mic-btn" id="mic-btn" title="Start / Stop Continuous Local Voice"><span id="mic-icon">🎙</span><span id="mic-label">Listen</span></button>
+              <button class="j-btn" id="wake-toggle-btn" title="Toggle 'Hey Jarvis' Wake Word">Wake: Off</button>
+              <button class="j-btn" id="mute-btn" title="Mute / Unmute Spoken Responses">🔊</button>
+              <button class="j-btn j-btn-danger" id="interrupt-btn" title="Stop Jarvis Speaking">⏹</button>
+              <input class="chat-input" id="chat-input" placeholder="Ask JARVIS to plan, code, control Windows, manage files..." />
+              <button class="j-btn j-btn-primary" id="send-btn">Send</button>
+            </div>
+            <div id="transcript"></div>
+          </div>
+          <div class="brain-sidebar">
+            <div class="glass-card">
+              <div class="card-title">Brain Task Plan</div>
+              <div id="brain-steps" class="muted">No active task plan.</div>
+            </div>
+            <div class="glass-card">
+              <div class="card-title">Quick File Drop (CSV/XLSX)</div>
+              <div id="drop-zone" style="border:1px dashed var(--border);padding:12px;border-radius:8px;text-align:center;cursor:pointer" class="muted">
+                Drop CSV/Excel here or click to analyze
+              </div>
+              <input type="file" id="file-input" accept=".csv,.xlsx,.xls" style="display:none" />
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="view-pane" id="view-stocks"></section>
+      <section class="view-pane" id="view-ai"></section>
+      <section class="view-pane" id="view-assistant"></section>
+      <section class="view-pane" id="view-memory"></section>
+      <section class="view-pane" id="view-voice"></section>
+      <section class="view-pane" id="view-windows"></section>
+      <section class="view-pane" id="view-files"></section>
+      <section class="view-pane" id="view-monitor"></section>
+      <section class="view-pane" id="view-coding"></section>
+      <section class="view-pane" id="view-data"></section>
+      <section class="view-pane" id="view-projects"></section>
+      <section class="view-pane" id="view-images"></section>
+      <section class="view-pane" id="view-research"></section>
+      <section class="view-pane" id="view-tasks"></section>
+    </main>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div class="modal-backdrop" id="confirm-modal">
+    <div class="modal-box">
+      <div class="card-title">Confirmation Required</div>
+      <p id="confirm-text" style="margin-bottom:16px;font-size:.9rem"></p>
+      <div class="btn-row" style="justify-content:flex-end">
+        <button class="j-btn" id="confirm-no">Cancel</button>
+        <button class="j-btn j-btn-danger" id="confirm-yes">Confirm &amp; Execute</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Existing v2.0 Slide-out Panels -->
+  <aside id="stock-panel"></aside>
+  <aside id="portfolio-panel"></aside>
+  <aside id="analysis-panel"></aside>
+  <aside id="build-panel"></aside>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

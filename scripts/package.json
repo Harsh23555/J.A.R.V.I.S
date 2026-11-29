@@ -1,0 +1,11 @@
+{
+  "name": "jarvis-scripts",
+  "version": "1.0.0",
+  "description": "JARVIS Node.js helper scripts",
+  "scripts": {
+    "test": "echo \"No tests\""
+  },
+  "dependencies": {
+    "pptxgenjs": "^3.12.0"
+  }
+}

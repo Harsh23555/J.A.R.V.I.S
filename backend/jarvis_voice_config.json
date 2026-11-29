@@ -1,0 +1,18 @@
+{
+  "wake_word": "hey jarvis",
+  "wake_word_enabled": false,
+  "continuous_mode": true,
+  "allow_interruption": true,
+  "noise_suppression": true,
+  "stt_engine": "faster-whisper",
+  "stt_language": "auto",
+  "tts_engine": "piper",
+  "spoken_responses": true,
+  "muted": false,
+  "voice_name": "en_US-ryan-medium",
+  "rate": 185,
+  "pitch": 0,
+  "volume": 100,
+  "input_device": "default",
+  "output_device": "default"
+}
