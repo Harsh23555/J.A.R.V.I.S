@@ -66,9 +66,15 @@ def get_system_snapshot() -> dict[str, Any]:
 
     cpu_pct = psutil.cpu_percent(interval=None)
     cpu_per_core = psutil.cpu_percent(interval=None, percpu=True)
-    cpu_freq = psutil.cpu_freq()
+    try:
+        cpu_freq = psutil.cpu_freq()
+    except Exception:
+        cpu_freq = None
     vm = psutil.virtual_memory()
-    swap = psutil.swap_memory()
+    try:
+        swap = psutil.swap_memory()
+    except Exception:
+        swap = type("SwapFallback", (), {"total": 0, "used": 0, "percent": 0.0})()
 
     # Disk usage + I/O speed
     disks = []
@@ -87,7 +93,10 @@ def get_system_snapshot() -> dict[str, Any]:
         except Exception:
             continue
 
-    dio = psutil.disk_io_counters()
+    try:
+        dio = psutil.disk_io_counters()
+    except Exception:
+        dio = None
     dt_d = max(now - _last_disk["ts"], 0.1)
     disk_read_mbps = round(((dio.read_bytes - _last_disk["read"]) / (1024 ** 2)) / dt_d, 2) if dio and _last_disk["read"] else 0.0
     disk_write_mbps = round(((dio.write_bytes - _last_disk["write"]) / (1024 ** 2)) / dt_d, 2) if dio and _last_disk["write"] else 0.0
@@ -95,7 +104,10 @@ def get_system_snapshot() -> dict[str, Any]:
         _last_disk = {"ts": now, "read": dio.read_bytes, "write": dio.write_bytes}
 
     # Network usage + speed
-    nio = psutil.net_io_counters()
+    try:
+        nio = psutil.net_io_counters()
+    except Exception:
+        nio = None
     dt_n = max(now - _last_net["ts"], 0.1)
     net_up_kbps = round(((nio.bytes_sent - _last_net["sent"]) / 1024) / dt_n, 1) if nio and _last_net["sent"] else 0.0
     net_down_kbps = round(((nio.bytes_recv - _last_net["recv"]) / 1024) / dt_n, 1) if nio and _last_net["recv"] else 0.0
@@ -103,7 +115,10 @@ def get_system_snapshot() -> dict[str, Any]:
         _last_net = {"ts": now, "sent": nio.bytes_sent, "recv": nio.bytes_recv}
 
     # Battery
-    bat = psutil.sensors_battery()
+    try:
+        bat = psutil.sensors_battery()
+    except Exception:
+        bat = None
     battery = (
         {
             "present": True,

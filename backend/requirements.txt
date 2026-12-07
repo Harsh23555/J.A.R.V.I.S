@@ -21,6 +21,8 @@ python-multipart==0.0.9
 aiofiles==23.2.1
 pystray>=0.19.5
 pyautogui>=0.9.54
+cryptography>=42.0.0
+pytest>=8.0.0
 # Optional offline voice & audio packages:
 # faster-whisper>=1.0.3
 # pyttsx3>=2.90

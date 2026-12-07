@@ -33,6 +33,11 @@ export async function renderDataAnalysis(container: HTMLElement): Promise<void> 
           Drag &amp; drop a data file here, or click to select
         </div>
         <input id="da-file" type="file" accept=".csv,.xlsx,.xls,.json,.txt,.pdf" style="display:none" />
+        <div class="btn-row" style="margin-bottom:8px">
+          <button class="j-btn" id="da-clean-btn">Clean Dataset (Drop Dups + Fill Missing)</button>
+          <button class="j-btn" id="da-dl-report">Download Report (.md)</button>
+          <a class="j-btn" id="da-dl-csv" style="display:none" target="_blank">Download Cleaned CSV</a>
+        </div>
         <div class="inline-form">
           <input id="da-qa-q" placeholder="Ask Ollama a question about the uploaded dataset..." />
           <button class="j-btn j-btn-primary" id="da-qa-btn">Ask AI</button>
@@ -56,17 +61,12 @@ export async function renderDataAnalysis(container: HTMLElement): Promise<void> 
 
   const fileInput = container.querySelector("#da-file") as HTMLInputElement;
   const dropZone = container.querySelector("#da-drop") as HTMLElement;
+  let lastFile: File | null = null;
+  let lastReportMd = "";
 
-  const processFile = async (file: File) => {
+  const renderAnalysisData = (data: any) => {
     const ins = container.querySelector("#da-insights") as HTMLElement;
-    ins.textContent = `Analyzing ${file.name}...`;
-    const fd = new FormData();
-    fd.append("file", file);
-    const data = await fetch("/api/analyze", { method: "POST", body: fd }).then((r) => r.json());
-    if (data.detail || data.error) {
-      ins.textContent = `Error: ${data.detail || data.error}`;
-      return;
-    }
+    lastReportMd = data.report || "";
     lastDataSummary = JSON.stringify({
       rows: data.rows,
       columns: data.columns,
@@ -75,12 +75,22 @@ export async function renderDataAnalysis(container: HTMLElement): Promise<void> 
       summary_stats: data.summary_stats,
       insights: data.insights,
       anomalies: data.anomalies,
+      forecast: data.forecast,
       preview: (data.preview || []).slice(0, 5),
     });
 
+    const fc = data.forecast && data.forecast.column
+      ? `<div class="kv-row"><span>Forecast (${esc(data.forecast.column)})</span><strong>${esc(data.forecast.direction)} · next: ${esc((data.forecast.predictions || []).slice(0, 3).join(", "))}</strong></div>`
+      : "";
+    const cleanInfo = data.cleaning_summary
+      ? `<div class="badge badge-ok" style="margin-bottom:6px">Cleaned: ${data.cleaning_summary.original_rows} → ${data.cleaning_summary.cleaned_rows} rows, ${data.cleaning_summary.remaining_nulls} nulls</div>`
+      : "";
+
     ins.innerHTML = `
+      ${cleanInfo}
       <div class="kv-row"><span>Rows / Columns</span><strong>${data.rows} / ${data.columns}</strong></div>
       <div class="kv-row"><span>Duplicate Rows</span><strong>${data.duplicates ?? 0}</strong></div>
+      ${fc}
       <div style="margin-top:8px">${(data.insights || []).map((i: string) => `<div>• ${esc(i)}</div>`).join("")}</div>
       ${(data.anomalies || []).length ? `<div style="margin-top:8px;color:var(--warn)"><strong>Outliers:</strong><br>${data.anomalies.map((a: string) => `• ${esc(a)}`).join("<br>")}</div>` : ""}
     `;
@@ -106,6 +116,45 @@ export async function renderDataAnalysis(container: HTMLElement): Promise<void> 
       tblEl.innerHTML = `<div class="muted">No preview rows.</div>`;
     }
   };
+
+  const processFile = async (file: File) => {
+    lastFile = file;
+    const ins = container.querySelector("#da-insights") as HTMLElement;
+    ins.textContent = `Analyzing ${file.name}...`;
+    const fd = new FormData();
+    fd.append("file", file);
+    const data = await fetch("/api/analyze", { method: "POST", body: fd }).then((r) => r.json());
+    if (data.detail || data.error) {
+      ins.textContent = `Error: ${data.detail || data.error}`;
+      return;
+    }
+    renderAnalysisData(data);
+  };
+
+  container.querySelector("#da-clean-btn")?.addEventListener("click", async () => {
+    const ins = container.querySelector("#da-insights") as HTMLElement;
+    if (!lastFile) { ins.textContent = "Upload a dataset first before cleaning."; return; }
+    ins.textContent = `Cleaning ${lastFile.name}...`;
+    const fd = new FormData();
+    fd.append("file", lastFile);
+    const res = await fetch("/api/data/clean?drop_duplicates=true&fill_missing=median&trim_strings=true", { method: "POST", body: fd }).then((r) => r.json());
+    if (!res.ok) { ins.textContent = res.error || "Cleaning failed."; return; }
+    renderAnalysisData(res);
+    const dl = container.querySelector("#da-dl-csv") as HTMLAnchorElement;
+    if (res.download_url && dl) {
+      dl.href = res.download_url;
+      dl.style.display = "inline-flex";
+    }
+  });
+
+  container.querySelector("#da-dl-report")?.addEventListener("click", () => {
+    if (!lastReportMd) return;
+    const blob = new Blob([lastReportMd], { type: "text/markdown;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "jarvis_data_report.md";
+    a.click();
+  });
 
   dropZone.addEventListener("click", () => fileInput.click());
   dropZone.addEventListener("dragover", (e) => { e.preventDefault(); });
@@ -181,12 +230,21 @@ export async function renderProjects(container: HTMLElement): Promise<void> {
       aiOut.textContent = scan.error || "Project scan failed.";
       return;
     }
-    const langs = Object.entries(scan.languages || {}).map(([k, v]) => `${k}: ${v}`).join(", ");
+    const langs = Object.entries(scan.extensions || scan.languages || {}).map(([k, v]) => `${k}: ${v}`).join(", ");
+    const depObj = scan.dependencies || {};
+    const depStr = Array.isArray(depObj)
+      ? depObj.slice(0, 12).join(", ")
+      : Object.keys(depObj).map((k) => `${k} (${Array.isArray(depObj[k]) ? depObj[k].length : "detected"})`).join(", ");
+    const fws = (scan.frameworks || []).join(", ") || "None detected";
+    const secCount = (scan.security_warnings || []).length;
     sum.innerHTML = `
-      <div class="kv-row"><span>Path</span><span class="mono">${esc(scan.path)}</span></div>
+      <div class="kv-row"><span>Path</span><span class="mono">${esc(scan.root || scan.path || "")}</span></div>
       <div class="kv-row"><span>Total Files</span><strong>${scan.total_files ?? 0}</strong></div>
-      <div class="kv-row"><span>Languages</span><span>${esc(langs || "N/A")}</span></div>
-      <div class="kv-row"><span>Dependencies</span><span>${esc((scan.dependencies || []).slice(0, 12).join(", ") || "None detected")}</span></div>
+      <div class="kv-row"><span>Frameworks</span><strong>${esc(fws)}</strong></div>
+      <div class="kv-row"><span>Extensions</span><span>${esc(langs || "N/A")}</span></div>
+      <div class="kv-row"><span>Dependencies</span><span>${esc(depStr || "None detected")}</span></div>
+      <div class="kv-row"><span>Security Warnings</span><strong style="color:${secCount ? "var(--warn)" : "var(--positive)"}">${secCount}</strong></div>
+      ${scan.git_status ? `<div class="kv-row"><span>Git</span><span class="mono">${esc(scan.git_status.split("\n")[0])}</span></div>` : ""}
     `;
     aiOut.textContent = res.ai_recommendations || res.diagram || res.report || JSON.stringify(scan, null, 2);
   };
@@ -210,7 +268,8 @@ export async function renderProjects(container: HTMLElement): Promise<void> {
 
 // ── 3. Image Studio Workspace ─────────────────────────────────────────────────
 export async function renderImageStudio(container: HTMLElement): Promise<void> {
-  const status = await api("/api/images/status");
+  const [status, histRes] = await Promise.all([api("/api/images/status"), api("/api/images/history")]);
+  const history: any[] = histRes.history || [];
   container.innerHTML = `
     <div class="grid-2">
       <div class="glass-card">
@@ -224,13 +283,24 @@ export async function renderImageStudio(container: HTMLElement): Promise<void> {
         <img id="im-preview" style="display:none;max-width:100%;max-height:220px;margin-top:10px;border-radius:8px;border:1px solid var(--border)" />
       </div>
       <div class="glass-card">
-        <div class="card-title">Local Image Generation</div>
-        <div class="muted">${esc(status.generation_note)}</div>
-        <div class="inline-form" style="margin-top:10px">
+        <div class="card-title">Image Comparison &amp; Local Generation</div>
+        <div class="inline-form">
+          <input id="im-cmp-a" type="file" accept="image/*" />
+          <input id="im-cmp-b" type="file" accept="image/*" />
+          <button class="j-btn" id="im-cmp-btn">Compare Images</button>
+        </div>
+        <div class="muted" style="margin-top:8px">${esc(status.generation_note)}</div>
+        <div class="inline-form" style="margin-top:8px">
           <input id="im-gen-prompt" placeholder="Image generation prompt..." />
           <button class="j-btn" id="im-gen-btn">Generate</button>
         </div>
         <div id="im-out" class="code-out">Upload an image to inspect analysis &amp; OCR output.</div>
+      </div>
+    </div>
+    <div class="glass-card" style="margin-top:12px">
+      <div class="card-title">Image Analysis History (${history.length})</div>
+      <div class="scroll-list" style="max-height:200px">
+        ${history.map((h: any) => `<div class="list-row"><div><strong>${esc(h.filename)}</strong> <span class="muted">(${esc(h.model)})</span><div class="muted">${esc((h.analysis || "").slice(0, 160))}</div></div></div>`).join("") || `<div class="muted">No image analyses recorded yet.</div>`}
       </div>
     </div>
   `;
@@ -255,6 +325,19 @@ export async function renderImageStudio(container: HTMLElement): Promise<void> {
     const prompt = (container.querySelector("#im-prompt") as HTMLInputElement).value;
     const res = await fetch(`/api/images/analyze?prompt=${encodeURIComponent(prompt)}`, { method: "POST", body: fd }).then((r) => r.json());
     out.textContent = res.ok ? res.analysis : (res.error || "Image analysis failed.");
+  });
+
+  container.querySelector("#im-cmp-btn")?.addEventListener("click", async () => {
+    const fa = (container.querySelector("#im-cmp-a") as HTMLInputElement).files?.[0];
+    const fb = (container.querySelector("#im-cmp-b") as HTMLInputElement).files?.[0];
+    const out = container.querySelector("#im-out") as HTMLElement;
+    if (!fa || !fb) { out.textContent = "Select both Image A and Image B to compare."; return; }
+    out.textContent = "Comparing images...";
+    const fd = new FormData();
+    fd.append("file_a", fa);
+    fd.append("file_b", fb);
+    const res = await fetch("/api/images/compare", { method: "POST", body: fd }).then((r) => r.json());
+    out.textContent = res.comparison || res.error || JSON.stringify(res, null, 2);
   });
 
   container.querySelector("#im-gen-btn")?.addEventListener("click", async () => {

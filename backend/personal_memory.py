@@ -208,6 +208,16 @@ def delete_memory_item(memory_id: int) -> dict[str, Any]:
         return {"ok": cur.rowcount > 0, "id": memory_id}
 
 
+def clear_memories(scope: Optional[str] = None) -> dict[str, Any]:
+    with _conn() as c:
+        if scope:
+            c.execute("DELETE FROM memories WHERE scope = ?", (scope,))
+        else:
+            c.execute("DELETE FROM memories")
+        c.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+    return {"ok": True, "cleared": True, "scope": scope or "all"}
+
+
 def export_memory_backup() -> dict[str, Any]:
     return {
         "exported_at": time.time(),

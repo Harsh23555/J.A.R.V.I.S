@@ -215,7 +215,13 @@ class LocalAIEngine:
         self.config = self._load_config()
         self.metrics_history: list[dict[str, Any]] = []
         self.download_tasks: dict[str, dict[str, Any]] = {}
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        global MODELS_DIR
+        try:
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            import tempfile
+            MODELS_DIR = Path(tempfile.gettempdir()) / "jarvis_models"
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
     # ── Config persistence ────────────────────────────────────────────────────
 

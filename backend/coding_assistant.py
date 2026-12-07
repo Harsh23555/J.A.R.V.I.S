@@ -7,6 +7,7 @@ Git integration, terminal execution, and compiler/runner invocation.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from local_ai import local_ai
 SUPPORTED_LANGUAGES = [
     "Python", "Java", "C", "C++", "C#", "JavaScript", "TypeScript",
     "HTML", "CSS", "PHP", "Go", "Rust", "Kotlin", "Swift",
-    "Dart", "SQL", "Bash", "PowerShell",
+    "Dart", "Flutter", "SQL", "Bash", "PowerShell",
 ]
 
 CODING_TASKS = {
@@ -177,13 +178,109 @@ def analyze_repository(root: str) -> dict[str, Any]:
         dependencies["go"] = "go.mod present"
 
     top_exts = sorted(lang_counts.items(), key=lambda x: x[1], reverse=True)[:15]
+    frameworks: list[str] = []
+    if (base / "pubspec.yaml").exists():
+        frameworks.append("Flutter")
+        dependencies["flutter"] = "pubspec.yaml present"
+    if (base / "pom.xml").exists() or (base / "build.gradle").exists():
+        frameworks.append("Java / Spring Boot")
+    if "python" in dependencies:
+        py_joined = " ".join(dependencies["python"]).lower()
+        for fw in ("fastapi", "django", "flask", "pytorch", "torch", "pandas"):
+            if fw in py_joined:
+                frameworks.append(fw.title())
+    if "node" in dependencies:
+        node_deps = {**dependencies["node"].get("dependencies", {}), **dependencies["node"].get("devDependencies", {})}
+        for fw in ("react", "next", "vite", "express", "vue", "typescript"):
+            if fw in node_deps:
+                frameworks.append(fw.title())
+
+    git_status = ""
+    if (base / ".git").exists():
+        try:
+            git_status = subprocess.check_output(
+                ["git", "status", "--short", "--branch"],
+                cwd=str(base),
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=5,
+            ).strip()
+        except Exception:
+            git_status = ""
+
+    security_warnings: list[dict[str, Any]] = []
+    error_logs: list[str] = []
+    scan_exts = {".py", ".js", ".ts", ".java", ".dart", ".php", ".go", ".rs", ".log"}
+    checked_files = 0
+    for dirpath, _, filenames in os.walk(base):
+        if any(skip in dirpath for skip in ("node_modules", ".git", "__pycache__", "\\venv", "dist", "build")):
+            continue
+        for fname in filenames:
+            p = Path(dirpath) / fname
+            suf = p.suffix.lower()
+            if suf not in scan_exts or checked_files >= 120:
+                continue
+            checked_files += 1
+            try:
+                txt = p.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if suf == ".log":
+                err_lines = [ln.strip()[:180] for ln in txt.splitlines() if any(k in ln.lower() for k in ("error", "exception", "traceback", "failed"))][:5]
+                if err_lines:
+                    error_logs.append(f"{p.name}: " + " | ".join(err_lines))
+                continue
+            for idx, ln in enumerate(txt.splitlines()[:400], 1):
+                if re.search(r"\b(eval|exec)\s*\(", ln):
+                    security_warnings.append({"file": str(p.relative_to(base)), "line": idx, "issue": "Dynamic eval/exec call"})
+                elif re.search(r"(api_key|secret_key|password)\s*=\s*['\"][^'\"]{8,}['\"]", ln, re.I) and "your_" not in ln.lower():
+                    security_warnings.append({"file": str(p.relative_to(base)), "line": idx, "issue": "Possible hardcoded secret"})
+                if len(security_warnings) >= 15:
+                    break
+
     return {
         "ok": True,
+        "name": base.name,
         "root": str(base),
         "total_files": total_files,
         "extensions": dict(top_exts),
+        "frameworks": sorted(set(frameworks)),
         "dependencies": dependencies,
+        "git_status": git_status,
+        "security_warnings": security_warnings,
+        "error_logs": error_logs[:10],
     }
+
+
+def read_project_file(path: str, max_chars: int = 30000) -> dict[str, Any]:
+    p = Path(path).expanduser()
+    if not p.is_file():
+        return {"ok": False, "error": f"File not found: {p}"}
+    try:
+        content = p.read_text(encoding="utf-8", errors="replace")
+        return {"ok": True, "path": str(p), "content": content[:max_chars], "truncated": len(content) > max_chars}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def preview_and_apply_edit(path: str, new_content: str, confirmed: bool = False) -> dict[str, Any]:
+    """Compute unified diff for a file edit; only write to disk when confirmed=True."""
+    p = Path(path).expanduser()
+    old_content = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+    diff_lines = list(
+        difflib.unified_diff(
+            old_content.splitlines(keepends=True),
+            new_content.splitlines(keepends=True),
+            fromfile=f"a/{p.name}",
+            tofile=f"b/{p.name}",
+        )
+    )
+    diff_text = "".join(diff_lines)[:8000]
+    if not confirmed:
+        return {"ok": True, "applied": False, "requires_confirmation": True, "path": str(p), "diff": diff_text}
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(new_content, encoding="utf-8")
+    return {"ok": True, "applied": True, "path": str(p), "diff": diff_text}
 
 
 async def generate_project_structure(project_name: str, language: str, description: str, output_dir: str = "") -> dict[str, Any]:
@@ -253,7 +350,25 @@ def git_action(repo_path: str, action: str, message: str = "") -> dict[str, Any]
     return {"ok": False, "error": f"Unsupported git action: {action}"}
 
 
+_DANGEROUS_CMD_PATTERNS = (
+    r"\bformat\s+[a-z]:",
+    r"\bdiskpart\b",
+    r"\bdel\s+/[sqf]+\s+[a-z]:\\",
+    r"\brmdir\s+/[sq]+\s+[a-z]:\\",
+    r"\brm\s+-rf\s+/",
+    r"\bshutdown\s+/[sr]",
+    r"\breg\s+delete\b",
+    r"\bbcdedit\b",
+)
+
+
 async def run_terminal_or_compiler(command: str, cwd: Optional[str] = None) -> dict[str, Any]:
+    cmd_low = (command or "").lower().strip()
+    if not cmd_low:
+        return {"ok": False, "error": "Empty command."}
+    for pat in _DANGEROUS_CMD_PATTERNS:
+        if re.search(pat, cmd_low):
+            return {"ok": False, "error": "Blocked: potentially destructive system command is not permitted."}
     work_dir = str(Path(cwd).expanduser()) if cwd else str(Path.home())
     try:
         proc = await asyncio.create_subprocess_shell(

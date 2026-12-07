@@ -41,6 +41,9 @@ export class AudioManager {
   public spokenResponses = true;
   public muted = false;
   public isSpeaking = false;
+  public inputDeviceId = "default";
+  public volume = 100;
+  public vadThreshold = 0.018;
 
   constructor(private onTranscript: TranscriptCallback) {
     const SpeechRecognition =
@@ -103,9 +106,39 @@ export class AudioManager {
     }
   }
 
+  async listBrowserInputDevices(): Promise<Array<{ deviceId: string; label: string }>> {
+    if (!navigator.mediaDevices?.enumerateDevices) return [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === "audioinput")
+        .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+    } catch {
+      return [];
+    }
+  }
+
+  private async _getMicStream(): Promise<MediaStream> {
+    const baseAudio: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    if (this.inputDeviceId && this.inputDeviceId !== "default") {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { ...baseAudio, deviceId: { exact: this.inputDeviceId } },
+        });
+      } catch {
+        // Fallback to default device if saved device was disconnected
+      }
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: baseAudio });
+  }
+
   async testMicrophone(): Promise<{ ok: boolean; level?: number; error?: string }> {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await this._getMicStream();
       const ctx = new AudioContext();
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
@@ -241,11 +274,12 @@ export class AudioManager {
     this.hfSessionId = sessionId;
     this.hfCallbacks = callbacks;
     try {
-      this.hfStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      this.hfStream = await this._getMicStream();
     } catch (err: any) {
-      return { ok: false, error: err?.message || "Microphone access denied or unavailable." };
+      const msg = err?.name === "NotAllowedError"
+        ? "Microphone permission denied. Please allow microphone access in your browser/Windows settings."
+        : err?.message || "Microphone access denied or unavailable.";
+      return { ok: false, error: msg };
     }
 
     this.handsFreeActive = true;
@@ -260,7 +294,7 @@ export class AudioManager {
     src.connect(analyser);
     const timeBuf = new Float32Array(analyser.fftSize);
 
-    const SPEECH_RMS_THRESHOLD = 0.018;
+    const SPEECH_RMS_THRESHOLD = this.vadThreshold;
     const SILENCE_TIMEOUT_MS = 1100;
     const MIN_SPEECH_MS = 350;
     const MAX_UTTERANCE_MS = 15000;
@@ -404,6 +438,7 @@ export class AudioManager {
     this.stopListening();
     this.isSpeaking = true;
     const audio = new Audio(`data:audio/wav;base64,${base64wav}`);
+    audio.volume = Math.max(0, Math.min(1, this.volume / 100));
     this.currentAudio = audio;
     audio.onended = () => {
       this.currentAudio = null;

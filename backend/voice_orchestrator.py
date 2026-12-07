@@ -91,7 +91,25 @@ class VoiceOrchestrator:
                 if emit:
                     await emit({"type": "state_change", "state": "idle"})
                 return {"ok": False, "wake_word_missed": True, "text": raw_text}
-            effective_text = ww["command"] or raw_text
+            if not ww["command"]:
+                ack = "Yes? I'm listening."
+                audio_b64 = None
+                if voice_engine.config.spoken_responses and not voice_engine.config.muted:
+                    try:
+                        audio_b64 = await voice_engine.synthesize_wav_base64(ack)
+                    except Exception:
+                        pass
+                self.mark_speaking_finished()
+                return {
+                    "ok": True,
+                    "wake_only": True,
+                    "recognized_text": raw_text,
+                    "effective_text": raw_text,
+                    "response": ack,
+                    "audio_base64": audio_b64,
+                    "steps": [],
+                }
+            effective_text = ww["command"]
 
         effective_text = voice_engine.normalize_voice_command(effective_text)
 

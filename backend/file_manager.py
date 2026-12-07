@@ -17,9 +17,14 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Optional
 
+import tempfile
 INDEX_DB = Path(__file__).parent / "jarvis_file_index.db"
 TRASH_DIR = Path.home() / ".jarvis" / "trash"
-TRASH_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    TRASH_DIR = Path(tempfile.gettempdir()) / "jarvis_trash"
+    TRASH_DIR.mkdir(parents=True, exist_ok=True)
 
 CATEGORIES: dict[str, set[str]] = {
     "documents": {".pdf", ".doc", ".docx", ".txt", ".md", ".rtf", ".odt"},
@@ -54,6 +59,14 @@ def _init_index_db() -> None:
                 path       TEXT PRIMARY KEY,
                 model      TEXT NOT NULL,
                 vector     TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS doc_chunks (
+                chunk_id    TEXT PRIMARY KEY,
+                path        TEXT NOT NULL,
+                name        TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                text        TEXT NOT NULL,
+                vector      TEXT NOT NULL DEFAULT ''
             );
             """
         )
@@ -338,26 +351,81 @@ def analyze_and_preview(path: str, max_chars: int = 4000) -> dict[str, Any]:
     }
 
 
+def chunk_text(text: str, chunk_size: int = 800, overlap: int = 150) -> list[str]:
+    clean = (text or "").strip()
+    if not clean:
+        return []
+    chunks: list[str] = []
+    start = 0
+    step = max(100, chunk_size - overlap)
+    while start < len(clean):
+        chunks.append(clean[start:start + chunk_size])
+        start += step
+    return chunks
+
+
+def list_indexed_documents(limit: int = 100) -> list[dict[str, Any]]:
+    with sqlite3.connect(str(INDEX_DB)) as c:
+        c.row_factory = sqlite3.Row
+        rows = c.execute(
+            "SELECT path, name, category, size_bytes, modified_at FROM doc_index ORDER BY modified_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def clear_indexed_documents() -> dict[str, Any]:
+    with sqlite3.connect(str(INDEX_DB)) as c:
+        c.execute("DELETE FROM doc_index")
+        c.execute("DELETE FROM doc_index_fts")
+        c.execute("DELETE FROM doc_embeddings")
+        c.execute("DELETE FROM doc_chunks")
+    return {"ok": True, "cleared": True}
+
+
 def index_folder_documents(folder: str, limit: int = 300) -> dict[str, Any]:
     files = search_files(folder, limit=limit)
     indexed = 0
+    chunks_count = 0
     with sqlite3.connect(str(INDEX_DB)) as c:
         for f in files:
-            info = analyze_and_preview(f["path"], max_chars=1200)
+            info = analyze_and_preview(f["path"], max_chars=8000)
             if not info.get("ok"):
                 continue
-            snippet = info.get("preview", "")
+            full_text = info.get("preview", "")
+            snippet = full_text[:1200]
             c.execute(
                 "INSERT OR REPLACE INTO doc_index (path, name, category, size_bytes, modified_at, snippet) VALUES (?, ?, ?, ?, ?, ?)",
                 (f["path"], f["name"], f["category"], f["size_bytes"], f["modified_at"], snippet),
             )
+            c.execute("DELETE FROM doc_chunks WHERE path = ?", (f["path"],))
+            for idx, ch in enumerate(chunk_text(full_text)):
+                cid = hashlib.sha1(f"{f['path']}::{idx}".encode("utf-8", errors="ignore")).hexdigest()[:20]
+                c.execute(
+                    "INSERT OR REPLACE INTO doc_chunks (chunk_id, path, name, chunk_index, text, vector) VALUES (?, ?, ?, ?, ?, '')",
+                    (cid, f["path"], f["name"], idx, ch),
+                )
+                chunks_count += 1
             indexed += 1
-        c.execute("DELETE FROM doc_index_fts")
-        c.execute("INSERT INTO doc_index_fts(rowid, path, name, snippet) SELECT rowid, path, name, snippet FROM doc_index")
-    return {"ok": True, "indexed": indexed}
+        try:
+            c.execute("INSERT INTO doc_index_fts(doc_index_fts) VALUES('rebuild')")
+        except sqlite3.DatabaseError:
+            c.execute("DROP TABLE IF EXISTS doc_index_fts")
+            c.execute(
+                """
+                CREATE VIRTUAL TABLE doc_index_fts USING fts5(
+                    path, name, snippet,
+                    content='doc_index',
+                    content_rowid='rowid'
+                )
+                """
+            )
+            c.execute("INSERT INTO doc_index_fts(doc_index_fts) VALUES('rebuild')")
+    return {"ok": True, "indexed": indexed, "chunks": chunks_count}
 
 
 def search_indexed_documents(query: str, limit: int = 25) -> list[dict[str, Any]]:
+    safe_q = '"' + query.replace('"', '""') + '"'
     with sqlite3.connect(str(INDEX_DB)) as c:
         c.row_factory = sqlite3.Row
         try:
@@ -367,10 +435,10 @@ def search_indexed_documents(query: str, limit: int = 25) -> list[dict[str, Any]
                 JOIN doc_index_fts f ON d.rowid = f.rowid
                 WHERE doc_index_fts MATCH ? LIMIT ?
                 """,
-                (query, limit),
+                (safe_q, limit),
             ).fetchall()
             return [dict(r) for r in rows]
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             like = f"%{query}%"
             rows = c.execute(
                 "SELECT * FROM doc_index WHERE name LIKE ? OR snippet LIKE ? LIMIT ?",

@@ -32,7 +32,7 @@ except ImportError:
 
 PIPER_MODELS_DIR = Path(os.getenv("JARVIS_PIPER_DIR", Path.home() / ".jarvis" / "piper"))
 PIPER_VOICES_DIR = Path.home() / ".jarvis" / "voices"
-DEFAULT_PIPER_MODEL = "en_US-amy-medium.onnx"
+DEFAULT_PIPER_MODEL = "en_US-ryan-medium.onnx"
 
 
 def _find_piper_exe() -> Optional[str]:
@@ -50,7 +50,6 @@ def _find_piper_exe() -> Optional[str]:
 
 PIPER_EXE_PATH = _find_piper_exe()
 PIPER_AVAILABLE = PIPER_PY_AVAILABLE or (PIPER_EXE_PATH is not None)
-DEFAULT_PIPER_MODEL = "en_US-ryan-medium.onnx"
 
 
 def clean_text_for_speech(text: str) -> str:
@@ -70,7 +69,12 @@ class VoiceTTSService:
     """Manages local Piper TTS (primary) and Windows SAPI5 (fallback)."""
 
     def __init__(self) -> None:
-        PIPER_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        global PIPER_MODELS_DIR
+        try:
+            PIPER_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            PIPER_MODELS_DIR = Path(tempfile.gettempdir()) / "jarvis_piper"
+            PIPER_MODELS_DIR.mkdir(parents=True, exist_ok=True)
         self._piper_cache: Dict[str, Any] = {}
         self.is_speaking: bool = False
         self._current_proc: Optional[subprocess.Popen[Any]] = None

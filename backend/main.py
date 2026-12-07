@@ -26,9 +26,10 @@ load_dotenv()
 
 # ── Core v3.0 Modules ─────────────────────────────────────────────────────────
 from local_ai import local_ai
-from brain import brain
+from brain import brain, evaluate_math_expression
 from personal_memory import (
     add_memory_item,
+    clear_memories,
     delete_memory_item,
     export_memory_backup,
     get_permissions,
@@ -64,11 +65,27 @@ from voice_logs import clear_voice_logs, get_voice_logs, log_voice_command
 from voice_mic_service import voice_mic
 from voice_orchestrator import voice_orchestrator
 from windows_control import (
+    analyze_excel_data,
     analyze_screen,
+    cancel_automation,
     capture_screen,
+    check_project_errors,
+    clear_logs,
     close_application,
+    copy_selected_text,
+    create_excel_spreadsheet,
+    create_folder,
+    create_word_document,
+    delete_file_or_folder,
+    fill_browser_form,
     get_active_window,
+    get_automation_status,
     get_clipboard,
+    get_latest_screenshot,
+    get_recent_logs,
+    get_running_applications,
+    get_window_ui_elements,
+    handle_active_dialog,
     keyboard_action,
     keyboard_shortcut,
     launch_application,
@@ -76,19 +93,35 @@ from windows_control import (
     list_open_windows,
     manage_window,
     mouse_action,
+    open_browser,
+    open_folder,
+    open_project_in_ide,
+    open_website,
     open_windows_setting,
+    paste_text,
     power_action,
+    read_accessible_text,
+    read_currently_selected_file,
+    rename_file,
     reset_emergency_stop,
     restart_application,
+    run_cmd,
+    run_flutter_app,
+    run_powershell,
+    save_current_document,
+    search_files_on_computer,
+    search_google,
     send_windows_notification,
     set_brightness,
     set_clipboard,
     set_volume,
     trigger_emergency_stop,
     type_into_window,
+    write_report_in_word,
 )
 from file_manager import (
     analyze_and_preview,
+    clear_indexed_documents,
     copy_item,
     create_archive,
     create_item,
@@ -96,6 +129,7 @@ from file_manager import (
     extract_archive,
     find_duplicates,
     index_folder_documents,
+    list_indexed_documents,
     move_item,
     organize_folder,
     rag_search_documents,
@@ -115,6 +149,8 @@ from coding_assistant import (
     detect_compilers_and_runtimes,
     generate_project_structure,
     git_action,
+    preview_and_apply_edit,
+    read_project_file,
     run_coding_task,
     run_terminal_or_compiler,
     search_code,
@@ -122,7 +158,7 @@ from coding_assistant import (
 
 # ── Upgraded v2.0 Modules ─────────────────────────────────────────────────────
 from memory import add_message, get_recent_messages
-from data_analysis import analyze_csv
+from data_analysis import analyze_csv, clean_dataset
 from ppt_generator import create_ppt
 from stock_market import get_market_overview, get_stock, get_stock_chart
 from market_data_service import get_watchlist_snapshot, get_quote
@@ -167,6 +203,27 @@ def _register_brain_tools() -> None:
         {},
         lambda _a: asyncio.sleep(0, result=capture_screen()),
         category="windows",
+    )
+    brain.register_tool(
+        "win_manage_window",
+        "Manage a Windows window: focus, minimize, maximize, restore.",
+        {"title_query": "string", "action": "focus|minimize|maximize|restore"},
+        lambda a: asyncio.sleep(0, result=manage_window(a.get("title_query", ""), a.get("action", "focus"))),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_running_apps",
+        "List currently running Windows applications and open windows.",
+        {},
+        lambda _a: asyncio.sleep(0, result={"ok": True, "apps": get_running_apps(), "windows": list_open_windows()}),
+        category="windows",
+    )
+    brain.register_tool(
+        "calc_eval",
+        "Safely evaluate a mathematical expression.",
+        {"expression": "string"},
+        lambda a: asyncio.sleep(0, result=evaluate_math_expression(a.get("expression", ""))),
+        category="calculations",
     )
     brain.register_tool(
         "win_power",
@@ -425,6 +482,148 @@ def _register_brain_tools() -> None:
         lambda a: rag_search_documents(a.get("query", "")),
         category="files",
     )
+    # Advanced Windows Application Control & Automation Suite
+    brain.register_tool(
+        "win_create_folder",
+        "Create a folder on the computer (Desktop, Documents, or path).",
+        {"folder_name": "string", "parent_dir": "string"},
+        lambda a: asyncio.sleep(0, result=create_folder(a.get("folder_name", "New Folder"), a.get("parent_dir"))),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_rename_file",
+        "Rename a file or folder safely.",
+        {"src": "string", "new_name": "string"},
+        lambda a: asyncio.sleep(0, result=rename_file(a.get("src", ""), a.get("new_name", ""))),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_find_file",
+        "Find a file on the computer across user directories.",
+        {"query": "string"},
+        lambda a: asyncio.sleep(0, result={"ok": True, "files": search_files_on_computer(a.get("query", ""))}),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_read_selected_file",
+        "Read the currently selected file or text in the focused window.",
+        {},
+        lambda _a: asyncio.sleep(0, result=read_currently_selected_file()),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_analyze_screen",
+        "Explain what is currently displayed on the desktop screen using local Vision AI.",
+        {"question": "string"},
+        lambda a: analyze_screen(a.get("question", "Explain what is displayed on my screen in detail.")),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_word_report",
+        "Write, format and open a comprehensive report in Microsoft Word.",
+        {"topic": "string"},
+        lambda a: write_report_in_word(a.get("topic", "Executive Summary & Project Overview")),
+        category="office",
+    )
+    brain.register_tool(
+        "win_word_create",
+        "Create a formatted Microsoft Word (.docx) document.",
+        {"title": "string", "sections": "list"},
+        lambda a: asyncio.sleep(0, result=create_word_document(a.get("title", "Document"), a.get("sections", []))),
+        category="office",
+    )
+    brain.register_tool(
+        "win_excel_create",
+        "Create an Excel spreadsheet with formulas and optional charts, and open in Excel.",
+        {"title": "string", "headers": "list", "rows": "list"},
+        lambda a: asyncio.sleep(
+            0,
+            result=create_excel_spreadsheet(
+                a.get("title", "Spreadsheet"),
+                a.get("headers") or ["Item", "Category", "Amount", "Status"],
+                a.get("rows") or [
+                    ["Project Alpha", "Development", 12500, "Completed"],
+                    ["Server Hardware", "Infrastructure", 8400, "Active"],
+                    ["Security Audit", "Compliance", 4500, "Pending"],
+                    ["AI Workstation", "Hardware", 9600, "Completed"],
+                ],
+                formulas={"C": "=SUM(C2:C5)"},
+                create_chart=True,
+                chart_type="bar",
+            ),
+        ),
+        category="office",
+    )
+    brain.register_tool(
+        "win_excel_analyze",
+        "Analyze data, summarize metrics, and detect trends in an Excel spreadsheet.",
+        {"file_path": "string"},
+        lambda a: asyncio.sleep(0, result=analyze_excel_data(a.get("file_path", ""))),
+        category="office",
+    )
+    brain.register_tool(
+        "win_flutter_run",
+        "Run the user's Flutter application in a live terminal window.",
+        {"project_path": "string"},
+        lambda a: asyncio.sleep(0, result=run_flutter_app(a.get("project_path"))),
+        category="developer",
+    )
+    brain.register_tool(
+        "win_flutter_errors",
+        "Check project errors, syntax issues, and diagnostics using flutter analyze.",
+        {"project_path": "string"},
+        lambda a: asyncio.sleep(0, result=check_project_errors(a.get("project_path"))),
+        category="developer",
+    )
+    brain.register_tool(
+        "win_open_flutter",
+        "Open the Flutter project in Antigravity or Visual Studio Code.",
+        {"project_path": "string"},
+        lambda a: asyncio.sleep(0, result=open_project_in_ide(a.get("project_path"), preferred_ide="antigravity")),
+        category="developer",
+    )
+    brain.register_tool(
+        "win_copy",
+        "Copy selected text in the active window.",
+        {},
+        lambda _a: asyncio.sleep(0, result=copy_selected_text()),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_paste",
+        "Paste text into the active window.",
+        {"text": "string"},
+        lambda a: asyncio.sleep(0, result=paste_text(a.get("text", ""))),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_browser_form",
+        "Fill in a browser form safely.",
+        {"fields": "dict", "submit": "bool"},
+        lambda a: asyncio.sleep(0, result=fill_browser_form(a.get("fields", {}), bool(a.get("submit", False)))),
+        category="browser",
+    )
+    brain.register_tool(
+        "win_emergency_stop",
+        "Trigger immediate emergency stop to halt all running automation.",
+        {},
+        lambda _a: asyncio.sleep(0, result=trigger_emergency_stop()),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_reset_emergency_stop",
+        "Reset emergency stop and resume automation readiness.",
+        {},
+        lambda _a: asyncio.sleep(0, result=reset_emergency_stop()),
+        category="windows",
+    )
+    brain.register_tool(
+        "win_cancel_automation",
+        "Cancel the active automation task.",
+        {},
+        lambda _a: asyncio.sleep(0, result=cancel_automation("current")),
+        category="windows",
+    )
 
 
 _register_brain_tools()
@@ -582,6 +781,13 @@ def api_memory_update(body: dict[str, Any]) -> dict[str, Any]:
 @app.delete("/api/memory/{memory_id}")
 def api_memory_delete(memory_id: int) -> dict[str, Any]:
     return delete_memory_item(memory_id)
+
+
+@app.post("/api/memory/clear")
+def api_memory_clear(body: dict[str, Any]) -> dict[str, Any]:
+    if not bool(body.get("confirmed")):
+        return {"ok": False, "requires_confirmation": True, "action": "Clear local memories"}
+    return clear_memories(body.get("scope"))
 
 
 @app.get("/api/memory/backup")
@@ -985,6 +1191,207 @@ def api_win_keyboard(body: dict[str, Any]) -> dict[str, Any]:
     return keyboard_action(body.get("action", "type"), body.get("text", ""), body.get("keys"))
 
 
+# ── Advanced Windows Application Control Suite Endpoints ──────────────────────
+
+@app.get("/api/windows/status")
+def api_win_status() -> dict[str, Any]:
+    """Return live automation engine status, active window, and emergency stop state."""
+    return get_automation_status()
+
+
+@app.post("/api/windows/emergency-stop")
+def api_win_emergency_stop() -> dict[str, Any]:
+    """Trigger immediate emergency stop across all automation operations."""
+    return trigger_emergency_stop()
+
+
+@app.post("/api/windows/reset-emergency-stop")
+def api_win_reset_emergency_stop() -> dict[str, Any]:
+    """Reset emergency stop and resume engine readiness."""
+    return reset_emergency_stop()
+
+
+@app.post("/api/windows/cancel")
+def api_win_cancel() -> dict[str, Any]:
+    """Cancel the active automation task."""
+    return cancel_automation("current")
+
+
+@app.get("/api/windows/logs")
+def api_win_logs(limit: int = 50, action_type: str = "", status: str = "") -> list[dict[str, Any]]:
+    """Return recent action and automation audit logs."""
+    return get_recent_logs(limit=limit, action_type=action_type or None, status=status or None)
+
+
+@app.post("/api/windows/clear-logs")
+def api_win_clear_logs() -> dict[str, Any]:
+    """Clear all automation action logs."""
+    return {"ok": clear_logs()}
+
+
+@app.get("/api/windows/running-apps")
+def api_win_running_apps() -> list[dict[str, Any]]:
+    """Return all running user-facing desktop applications with process info."""
+    return get_running_applications()
+
+
+@app.get("/api/windows/active-window")
+def api_win_active_window() -> dict[str, Any]:
+    """Return the currently focused foreground window title and coordinates."""
+    return get_active_window()
+
+
+@app.get("/api/windows/latest-screenshot")
+def api_win_latest_screenshot() -> dict[str, Any]:
+    """Return the most recent captured screenshot preview."""
+    shot = get_latest_screenshot()
+    if shot:
+        return shot
+    return capture_screen()
+
+
+@app.post("/api/windows/folder/open")
+def api_win_open_folder(body: dict[str, Any]) -> dict[str, Any]:
+    """Open folder in Windows File Explorer."""
+    return open_folder(body.get("folder", "downloads"))
+
+
+@app.post("/api/windows/folder/create")
+def api_win_create_folder(body: dict[str, Any]) -> dict[str, Any]:
+    """Create a new folder."""
+    return create_folder(body.get("folder_name", "New Folder"), body.get("parent_dir"))
+
+
+@app.post("/api/windows/file/rename")
+def api_win_rename_file(body: dict[str, Any]) -> dict[str, Any]:
+    """Rename a file or folder safely."""
+    return rename_file(body.get("src", ""), body.get("new_name", ""))
+
+
+@app.post("/api/windows/file/delete")
+def api_win_delete_file(body: dict[str, Any]) -> dict[str, Any]:
+    """Safely delete file or folder to Recycle Bin."""
+    return delete_file_or_folder(body.get("target_path", ""), bool(body.get("confirmed", False)))
+
+
+@app.get("/api/windows/files/search")
+def api_win_search_files(q: str = "", root: str = "") -> list[dict[str, Any]]:
+    """Search files on computer."""
+    return search_files_on_computer(q, root=root or None)
+
+
+@app.post("/api/windows/clipboard/read-selected")
+def api_win_read_selected() -> dict[str, Any]:
+    """Read currently selected file or text in active window."""
+    return read_currently_selected_file()
+
+
+@app.post("/api/windows/office/word")
+def api_win_office_word(body: dict[str, Any]) -> dict[str, Any]:
+    """Create, format, and open Word document."""
+    return create_word_document(
+        title=body.get("title", "Document"),
+        sections=body.get("sections", []),
+        output_path=body.get("output_path"),
+        open_in_word=bool(body.get("open_in_word", True)),
+    )
+
+
+@app.post("/api/windows/office/word-report")
+async def api_win_office_word_report(body: dict[str, Any]) -> dict[str, Any]:
+    """Generate executive report in Microsoft Word."""
+    return await write_report_in_word(
+        topic=body.get("topic", "Executive Summary"),
+        output_path=body.get("output_path"),
+        open_in_word=bool(body.get("open_in_word", True)),
+    )
+
+
+@app.post("/api/windows/office/excel")
+def api_win_office_excel(body: dict[str, Any]) -> dict[str, Any]:
+    """Create, format, and open Excel spreadsheet."""
+    return create_excel_spreadsheet(
+        title=body.get("title", "Spreadsheet"),
+        headers=body.get("headers", ["Item", "Category", "Amount"]),
+        rows=body.get("rows", [["Item 1", "Operations", 100]]),
+        formulas=body.get("formulas"),
+        create_chart=bool(body.get("create_chart", False)),
+        chart_type=body.get("chart_type", "bar"),
+        output_path=body.get("output_path"),
+        open_in_excel=bool(body.get("open_in_excel", True)),
+    )
+
+
+@app.post("/api/windows/office/excel-analyze")
+def api_win_office_excel_analyze(body: dict[str, Any]) -> dict[str, Any]:
+    """Analyze Excel data and summarize statistical metrics."""
+    return analyze_excel_data(body.get("file_path", ""))
+
+
+@app.post("/api/windows/browser/search")
+def api_win_browser_search(body: dict[str, Any]) -> dict[str, Any]:
+    """Search Google in browser."""
+    return search_google(body.get("query", ""), browser=body.get("browser", "chrome"))
+
+
+@app.post("/api/windows/browser/open")
+def api_win_browser_open(body: dict[str, Any]) -> dict[str, Any]:
+    """Open website in browser."""
+    return open_website(body.get("url", ""), browser=body.get("browser", "chrome"))
+
+
+@app.post("/api/windows/browser/form")
+def api_win_browser_form(body: dict[str, Any]) -> dict[str, Any]:
+    """Fill browser form fields safely."""
+    return fill_browser_form(
+        fields=body.get("fields", {}),
+        submit=bool(body.get("submit", False)),
+        confirmed=bool(body.get("confirmed", False)),
+    )
+
+
+@app.post("/api/windows/developer/flutter-run")
+def api_win_dev_flutter_run(body: dict[str, Any]) -> dict[str, Any]:
+    """Run Flutter application."""
+    return run_flutter_app(body.get("project_path"))
+
+
+@app.post("/api/windows/developer/check-errors")
+def api_win_dev_check_errors(body: dict[str, Any]) -> dict[str, Any]:
+    """Check project errors and diagnostics."""
+    return check_project_errors(body.get("project_path"))
+
+
+@app.post("/api/windows/developer/open-ide")
+def api_win_dev_open_ide(body: dict[str, Any]) -> dict[str, Any]:
+    """Open project in Antigravity or specified IDE."""
+    return open_project_in_ide(body.get("project_path"), preferred_ide=body.get("ide", "antigravity"))
+
+
+@app.post("/api/windows/ui/elements")
+def api_win_ui_elements(body: dict[str, Any]) -> list[dict[str, Any]]:
+    """Inspect accessible UI elements of window."""
+    return get_window_ui_elements(body.get("hwnd"))
+
+
+@app.post("/api/windows/ui/click-button")
+def api_win_ui_click_button(body: dict[str, Any]) -> dict[str, Any]:
+    """Click UI button by accessible name."""
+    return click_button_by_name(body.get("button_name", ""), hwnd=body.get("hwnd"))
+
+
+@app.post("/api/windows/ui/dialog")
+def api_win_ui_dialog(body: dict[str, Any]) -> dict[str, Any]:
+    """Detect or interact with modal dialog."""
+    return handle_active_dialog(body.get("action", "detect"), body.get("button", ""))
+
+
+@app.post("/api/windows/ui/save-document")
+def api_win_ui_save_doc(body: dict[str, Any]) -> dict[str, Any]:
+    """Save document in active editor."""
+    return save_current_document(body.get("filepath"))
+
+
 # ── File & Folder Management Endpoints ────────────────────────────────────────
 
 @app.get("/api/files/search")
@@ -1057,6 +1464,18 @@ async def api_files_rag_search(q: str, limit: int = 6) -> dict[str, Any]:
     return await rag_search_documents(q, limit=limit)
 
 
+@app.get("/api/files/indexed")
+def api_files_indexed(limit: int = 100) -> dict[str, Any]:
+    return {"ok": True, "documents": list_indexed_documents(limit=limit)}
+
+
+@app.post("/api/files/index-clear")
+def api_files_index_clear(body: dict[str, Any]) -> dict[str, Any]:
+    if not bool(body.get("confirmed")):
+        return {"ok": False, "requires_confirmation": True, "action": "Clear indexed RAG documents"}
+    return clear_indexed_documents()
+
+
 # ── System Monitoring Endpoints ───────────────────────────────────────────────
 
 @app.get("/api/system/snapshot")
@@ -1124,6 +1543,20 @@ def api_coding_git(body: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/coding/terminal")
 async def api_coding_terminal(body: dict[str, Any]) -> dict[str, Any]:
     return await run_terminal_or_compiler(body.get("command", ""), body.get("cwd"))
+
+
+@app.post("/api/coding/read-file")
+def api_coding_read_file(body: dict[str, Any]) -> dict[str, Any]:
+    return read_project_file(body.get("path", ""))
+
+
+@app.post("/api/coding/apply-edit")
+def api_coding_apply_edit(body: dict[str, Any]) -> dict[str, Any]:
+    return preview_and_apply_edit(
+        body.get("path", ""),
+        body.get("content", ""),
+        confirmed=bool(body.get("confirmed")),
+    )
 
 
 # ── Upgraded v2.0 Endpoints (Stocks, Trading, Analysis, PPT) ──────────────────
@@ -1224,6 +1657,37 @@ async def api_download(path: str) -> Any:
 
 # ── Data Q&A, Project Manager, Image Studio & Web Research Endpoints ──────────
 
+@app.post("/api/data/clean")
+async def api_data_clean(
+    file: UploadFile = File(...),
+    drop_duplicates: bool = True,
+    fill_missing: str = "median",
+    trim_strings: bool = True,
+) -> dict[str, Any]:
+    raw = await file.read()
+    if not raw:
+        return {"ok": False, "error": "Empty file upload."}
+    in_path = UPLOAD_DIR / f"raw_{uuid.uuid4().hex[:8]}_{Path(file.filename or 'data.csv').name}"
+    out_name = f"cleaned_{Path(file.filename or 'data').stem}.csv"
+    out_path = UPLOAD_DIR / out_name
+    in_path.write_bytes(raw)
+    try:
+        res = clean_dataset(
+            str(in_path),
+            str(out_path),
+            drop_duplicates=drop_duplicates,
+            fill_missing=fill_missing,
+            trim_strings=trim_strings,
+        )
+        res["ok"] = True
+        res["download_url"] = f"/api/download?path={out_path}"
+        return res
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        in_path.unlink(missing_ok=True)
+
+
 @app.post("/api/data/qa")
 async def api_data_qa(body: dict[str, Any]) -> dict[str, Any]:
     question = str(body.get("question", "")).strip()
@@ -1302,6 +1766,39 @@ async def api_images_status() -> dict[str, Any]:
     }
 
 
+def _save_image_history(filename: str, prompt: str, model: str, analysis: str) -> None:
+    import sqlite3
+    import time as _t
+    db_path = Path(__file__).parent / "jarvis_assistant.db"
+    try:
+        with sqlite3.connect(str(db_path)) as c:
+            c.execute(
+                "CREATE TABLE IF NOT EXISTS image_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT, prompt TEXT, model TEXT, analysis TEXT, created_at REAL)"
+            )
+            c.execute(
+                "INSERT INTO image_history (filename, prompt, model, analysis, created_at) VALUES (?, ?, ?, ?, ?)",
+                (filename, prompt, model, analysis[:4000], _t.time()),
+            )
+    except Exception:
+        pass
+
+
+@app.get("/api/images/history")
+def api_images_history() -> dict[str, Any]:
+    import sqlite3
+    db_path = Path(__file__).parent / "jarvis_assistant.db"
+    try:
+        with sqlite3.connect(str(db_path)) as c:
+            c.row_factory = sqlite3.Row
+            c.execute(
+                "CREATE TABLE IF NOT EXISTS image_history (id INTEGER PRIMARY KEY AUTOINCREMENT, filename TEXT, prompt TEXT, model TEXT, analysis TEXT, created_at REAL)"
+            )
+            rows = c.execute("SELECT * FROM image_history ORDER BY created_at DESC LIMIT 20").fetchall()
+            return {"ok": True, "history": [dict(r) for r in rows]}
+    except Exception as exc:
+        return {"ok": False, "history": [], "error": str(exc)}
+
+
 @app.post("/api/images/analyze")
 async def api_images_analyze(
     file: UploadFile = File(...),
@@ -1327,7 +1824,61 @@ async def api_images_analyze(
         model=model,
         images=[b64],
     )
+    if res.get("ok"):
+        _save_image_history(file.filename or "image", prompt, model, res.get("content", ""))
     return {"ok": res.get("ok", False), "model": model, "analysis": res.get("content", ""), "error": res.get("error", "")}
+
+
+@app.post("/api/images/compare")
+async def api_images_compare(
+    file_a: UploadFile = File(...),
+    file_b: UploadFile = File(...),
+    prompt: str = "Compare these two images in detail: similarities, differences, objects, and text.",
+) -> dict[str, Any]:
+    import base64 as _b64
+    import io as _io
+    from PIL import Image, ImageChops
+    import numpy as _np
+
+    raw_a = await file_a.read()
+    raw_b = await file_b.read()
+    if not raw_a or not raw_b:
+        return {"ok": False, "error": "Both images are required."}
+
+    img_a = Image.open(_io.BytesIO(raw_a)).convert("RGB")
+    img_b = Image.open(_io.BytesIO(raw_b)).convert("RGB")
+    resized_b = img_b.resize(img_a.size)
+    diff = ImageChops.difference(img_a, resized_b)
+    mean_diff = float(_np.asarray(diff).mean())
+    similarity = round(max(0.0, 100.0 - (mean_diff / 255.0) * 100.0), 2)
+
+    status = await api_images_status()
+    if status["vision_ready"]:
+        model = status["vision_models"][0]
+        res = await local_ai.chat(
+            [{"role": "user", "content": prompt}],
+            model=model,
+            images=[_b64.b64encode(raw_a).decode("ascii"), _b64.b64encode(raw_b).decode("ascii")],
+        )
+        return {
+            "ok": res.get("ok", False),
+            "model": model,
+            "pixel_similarity_pct": similarity,
+            "size_a": list(img_a.size),
+            "size_b": list(img_b.size),
+            "comparison": res.get("content", ""),
+        }
+    return {
+        "ok": True,
+        "model": "pixel-metrics",
+        "pixel_similarity_pct": similarity,
+        "size_a": list(img_a.size),
+        "size_b": list(img_b.size),
+        "comparison": (
+            f"Image A ({img_a.size[0]}x{img_a.size[1]}) vs Image B ({img_b.size[0]}x{img_b.size[1]}): "
+            f"Pixel similarity is {similarity}%. Pull a local vision model (e.g. `llava:7b`) for semantic comparison."
+        ),
+    }
 
 
 @app.post("/api/images/generate")

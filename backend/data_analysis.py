@@ -180,6 +180,72 @@ def _histogram_chart(df: pd.DataFrame) -> str:
     return _fig_to_b64(fig)
 
 
+def _comparison_chart(df: pd.DataFrame) -> str:
+    num_cols = df.select_dtypes(include="number").columns
+    if len(num_cols) < 2:
+        return ""
+    c1, c2 = num_cols[0], num_cols[1]
+    sub = df[[c1, c2]].dropna().head(40)
+    if len(sub) < 2:
+        return ""
+    fig, ax = plt.subplots(figsize=(9, 3.6), facecolor=CHART_BG)
+    ax.set_facecolor(CHART_BG)
+    x = np.arange(len(sub))
+    ax.plot(x, sub[c1], color=ACCENT2, label=str(c1), linewidth=1.7)
+    ax.plot(x, sub[c2], color=ACCENT, label=str(c2), linewidth=1.7)
+    ax.set_title(f"Comparison — {c1} vs {c2}", color=TEXT_COLOR, fontsize=11)
+    ax.legend(facecolor=CHART_BG, edgecolor="#1a1a2e", labelcolor=TEXT_COLOR, fontsize=8)
+    ax.tick_params(colors="#888", labelsize=8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    plt.tight_layout()
+    return _fig_to_b64(fig)
+
+
+def compute_forecast(df: pd.DataFrame, horizon: int = 8) -> dict:
+    """Linear trend forecast on the primary numeric column."""
+    num_cols = df.select_dtypes(include="number").columns
+    if len(num_cols) == 0:
+        return {}
+    col = num_cols[0]
+    y = df[col].dropna().to_numpy(dtype=float)
+    if len(y) < 5:
+        return {}
+    x = np.arange(len(y), dtype=float)
+    slope, intercept = np.polyfit(x, y, 1)
+    future_x = np.arange(len(y), len(y) + horizon, dtype=float)
+    preds = [round(float(slope * fx + intercept), 4) for fx in future_x]
+    direction = "upward" if slope > 0 else "downward" if slope < 0 else "flat"
+    return {
+        "column": str(col),
+        "slope": round(float(slope), 4),
+        "direction": direction,
+        "predictions": preds,
+    }
+
+
+def _forecast_chart(df: pd.DataFrame) -> str:
+    fc = compute_forecast(df)
+    if not fc:
+        return ""
+    col = fc["column"]
+    y = df[col].dropna().to_numpy(dtype=float)[-40:]
+    preds = fc["predictions"]
+    fig, ax = plt.subplots(figsize=(9, 3.6), facecolor=CHART_BG)
+    ax.set_facecolor(CHART_BG)
+    x_hist = np.arange(len(y))
+    x_fut = np.arange(len(y), len(y) + len(preds))
+    ax.plot(x_hist, y, color=ACCENT2, label="Historical", linewidth=1.8)
+    ax.plot(x_fut, preds, color="#00ff88", linestyle="--", marker="o", markersize=4, label="Forecast", linewidth=1.8)
+    ax.set_title(f"Linear Forecast — {col} ({fc['direction']})", color=TEXT_COLOR, fontsize=11)
+    ax.legend(facecolor=CHART_BG, edgecolor="#1a1a2e", labelcolor=TEXT_COLOR, fontsize=8)
+    ax.tick_params(colors="#888", labelsize=8)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    plt.tight_layout()
+    return _fig_to_b64(fig)
+
+
 # ── Core analysis functions ───────────────────────────────────────────────────
 
 def analyze_csv(filepath: str) -> Dict:
@@ -225,12 +291,15 @@ def analyze_csv(filepath: str) -> Dict:
         ("pie", _pie_chart),
         ("scatter", _scatter_chart),
         ("histogram", _histogram_chart),
+        ("comparison", _comparison_chart),
+        ("forecast", _forecast_chart),
         ("heatmap", _correlation_heatmap),
     ]:
         b64 = fn(df)
         if b64:
             charts.append({"type": c, "data": b64})
 
+    forecast = compute_forecast(df)
     report = generate_report(df)
     preview = json.loads(df.head(15).fillna("").to_json(orient="records", default_handler=str))
 
@@ -242,10 +311,55 @@ def analyze_csv(filepath: str) -> Dict:
         "summary_stats": summary_stats,
         "insights":      insights,
         "anomalies":     anomalies,
+        "forecast":      forecast,
         "charts":        charts,
         "preview":       preview,
         "report":        report,
     }
+
+
+def clean_dataset(
+    filepath: str,
+    out_path: str,
+    drop_duplicates: bool = True,
+    fill_missing: str = "median",
+    trim_strings: bool = True,
+) -> Dict:
+    """Clean a dataset (duplicates, missing values, whitespace) and save cleaned CSV."""
+    df = _load_dataframe(filepath)
+    orig_rows = len(df)
+    orig_nulls = int(df.isnull().sum().sum())
+
+    if trim_strings:
+        for col in df.select_dtypes(include=["object", "string"]).columns:
+            df[col] = df[col].apply(lambda v: v.strip() if isinstance(v, str) else v)
+
+    if drop_duplicates:
+        df = df.drop_duplicates()
+
+    if fill_missing == "drop":
+        df = df.dropna()
+    elif fill_missing in ("mean", "median", "zero"):
+        for col in df.select_dtypes(include="number").columns:
+            if df[col].isnull().any():
+                val = 0 if fill_missing == "zero" else (df[col].mean() if fill_missing == "mean" else df[col].median())
+                df[col] = df[col].fillna(val)
+        for col in df.select_dtypes(include=["object", "string", "category"]).columns:
+            if df[col].isnull().any():
+                mode = df[col].mode()
+                df[col] = df[col].fillna(mode.iloc[0] if not mode.empty else "")
+
+    df.to_csv(out_path, index=False)
+    analysis = analyze_csv(out_path)
+    analysis["cleaning_summary"] = {
+        "original_rows": orig_rows,
+        "cleaned_rows": len(df),
+        "removed_rows": orig_rows - len(df),
+        "original_nulls": orig_nulls,
+        "remaining_nulls": int(df.isnull().sum().sum()),
+        "cleaned_file": out_path,
+    }
+    return analysis
 
 
 def detect_anomalies(df: pd.DataFrame) -> List[str]:

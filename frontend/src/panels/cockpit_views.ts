@@ -327,6 +327,9 @@ export async function renderVoice(container: HTMLElement, audioMgr?: any): Promi
   const [caps, logs] = await Promise.all([api("/api/voice/capabilities"), api("/api/voice/logs?limit=30")]);
   const cfg = caps.config || {};
   const voices: any[] = caps.voices || [];
+  const browserMics: Array<{ deviceId: string; label: string }> = audioMgr?.listBrowserInputDevices
+    ? await audioMgr.listBrowserInputDevices()
+    : [];
   container.innerHTML = `
     <div class="grid-2">
       <div class="glass-card">
@@ -335,6 +338,12 @@ export async function renderVoice(container: HTMLElement, audioMgr?: any): Promi
           <label>Wake Word <input id="v-wake" value="${esc(cfg.wake_word || "hey jarvis")}" /></label>
           <label>Speech Rate (WPM) <input id="v-rate" type="number" min="100" max="300" value="${cfg.rate || 185}" /></label>
           <label>Volume (0-100) <input id="v-vol" type="number" min="0" max="100" value="${cfg.volume || 100}" /></label>
+          <label>Microphone Device
+            <select id="v-mic-dev">
+              <option value="default">System Default Microphone</option>
+              ${browserMics.map((m) => `<option value="${esc(m.deviceId)}" ${cfg.input_device === m.deviceId ? "selected" : ""}>${esc(m.label)}</option>`).join("")}
+            </select>
+          </label>
           <label>Recognition Language
             <select id="v-lang">
               <option value="auto" ${(cfg.stt_language || "auto") === "auto" ? "selected" : ""}>Auto Detect (EN / Indian EN / HI)</option>
@@ -398,13 +407,16 @@ export async function renderVoice(container: HTMLElement, audioMgr?: any): Promi
     const wakeWord = (container.querySelector("#v-wake") as HTMLInputElement).value;
     const spoken = (container.querySelector("#v-spoken") as HTMLInputElement).checked;
     const muted = (container.querySelector("#v-muted") as HTMLInputElement).checked;
+    const vol = parseInt((container.querySelector("#v-vol") as HTMLInputElement).value, 10);
+    const micDev = (container.querySelector("#v-mic-dev") as HTMLSelectElement).value;
     await api("/api/voice/config", "POST", {
       wake_word: wakeWord,
       wake_word_enabled: wakeEn,
       spoken_responses: spoken,
       muted,
       rate: parseInt((container.querySelector("#v-rate") as HTMLInputElement).value, 10),
-      volume: parseInt((container.querySelector("#v-vol") as HTMLInputElement).value, 10),
+      volume: vol,
+      input_device: micDev,
       stt_language: lang,
       voice_name: (container.querySelector("#v-name") as HTMLSelectElement).value,
       continuous_mode: cont,
@@ -416,6 +428,8 @@ export async function renderVoice(container: HTMLElement, audioMgr?: any): Promi
       audioMgr.wakeWord = wakeWord.toLowerCase();
       audioMgr.spokenResponses = spoken;
       audioMgr.muted = muted;
+      audioMgr.volume = vol;
+      audioMgr.inputDeviceId = micDev;
     }
     (container.querySelector("#v-mic-out") as HTMLElement).textContent = "Voice settings saved and applied.";
   });
@@ -472,58 +486,419 @@ export async function renderVoice(container: HTMLElement, audioMgr?: any): Promi
   });
 }
 
-// ── 5. Windows Desktop Control ────────────────────────────────────────────────
+// ── 5. Windows Desktop Control & Advanced Application Automation ─────────────
 export async function renderWindows(container: HTMLElement, confirmAction: ConfirmHandler): Promise<void> {
-  const [apps, wins] = await Promise.all([api("/api/windows/apps"), api("/api/windows/list")]);
+  const [statusRes, runningApps, wins, installedApps, logsRes, shotRes] = await Promise.all([
+    api("/api/windows/status").catch(() => ({ ok: false, status: "idle", active_window: "Desktop", last_command: "None", last_status: "ready" })),
+    api("/api/windows/running-apps").catch(() => []),
+    api("/api/windows/list").catch(() => []),
+    api("/api/windows/apps").catch(() => []),
+    api("/api/windows/logs?limit=15").catch(() => []),
+    api("/api/windows/latest-screenshot").catch(() => ({ ok: false })),
+  ]);
+
+  const activeApp = statusRes.active_window || (wins[0]?.title) || "None";
+  const autoStatus = statusRes.status || "idle";
+  const lastCmd = statusRes.last_command || "System Ready";
+  const cmdStatus = statusRes.last_status || "ready";
+  const isEstop = Boolean(statusRes.emergency_stop);
+
+  const statusBadgeCls = isEstop
+    ? "badge-warn"
+    : autoStatus === "running"
+    ? "badge-ok"
+    : autoStatus === "cancelled"
+    ? "badge-warn"
+    : "badge-accent";
+
+  const cmdBadgeCls = cmdStatus === "success" || cmdStatus === "ready"
+    ? "badge-ok"
+    : cmdStatus === "awaiting_confirmation"
+    ? "badge-warn"
+    : cmdStatus === "failed" || cmdStatus === "error"
+    ? "badge-danger"
+    : "badge-accent";
+
+  const topApps = [
+    "Antigravity", "Word", "Excel", "PowerPoint", "Chrome", "Edge",
+    "VS Code", "WhatsApp", "Discord", "Android Studio", "GitHub Desktop",
+    "VLC", "PowerShell", "Notepad", "Paint", "Calculator", "Snipping Tool", "Task Manager"
+  ];
+
   container.innerHTML = `
+    <!-- Top Windows Automation Control Bar -->
+    <div class="glass-card" style="margin-bottom:12px; padding:12px 16px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <div>
+            <span style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Automation Engine</span>
+            <div style="display:flex; align-items:center; gap:6px; margin-top:2px;">
+              <span class="badge ${statusBadgeCls}" id="win-engine-status" style="font-size:0.8rem; text-transform:uppercase;">${esc(autoStatus)}</span>
+              ${isEstop ? '<span class="badge badge-warn" style="font-size:0.75rem;">🛑 E-STOP ACTIVE</span>' : ''}
+            </div>
+          </div>
+          <div style="border-left:1px solid var(--border); padding-left:12px;">
+            <span style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Currently Active Application</span>
+            <div id="win-active-app" style="font-weight:600; font-size:0.9rem; color:var(--accent2); max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+              🪟 ${esc(activeApp)}
+            </div>
+          </div>
+          <div style="border-left:1px solid var(--border); padding-left:12px;">
+            <span style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Last Command / Status</span>
+            <div style="display:flex; align-items:center; gap:6px; margin-top:2px;">
+              <span id="win-last-cmd" style="font-size:0.82rem; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(lastCmd)}</span>
+              <span class="badge ${cmdBadgeCls}" id="win-cmd-status">${esc(cmdStatus)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="btn-row" style="align-items:center;">
+          <button class="j-btn" id="win-cancel-btn" title="Cancel currently running automation">⏹ Cancel Automation</button>
+          <button class="j-btn j-btn-danger" id="win-estop-btn" style="font-weight:700;" title="Immediately halt all automation routines">🛑 Emergency Stop</button>
+          <button class="j-btn" id="win-reset-estop-btn" title="Clear emergency stop and resume engine readiness">🔄 Reset Stop</button>
+          <button class="j-btn" id="win-refresh-btn" title="Refresh live telemetry">🔃 Refresh</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Workspace Grid -->
     <div class="grid-2">
-      <div class="glass-card">
-        <div class="card-title">System & Power Controls</div>
-        <div class="btn-row">
-          <button class="j-btn" data-vol="down">Vol -</button>
-          <button class="j-btn" data-vol="mute">Mute</button>
-          <button class="j-btn" data-vol="up">Vol +</button>
-          <button class="j-btn" data-setting="wifi">Wi-Fi</button>
-          <button class="j-btn" data-setting="bluetooth">Bluetooth</button>
-          <button class="j-btn" data-setting="power">Power</button>
+      <!-- Left Column: Applications & Windows Manager -->
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <!-- Running Applications -->
+        <div class="glass-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div class="card-title" style="margin:0;">Running Desktop Applications (${runningApps.length})</div>
+            <input id="win-proc-filter" placeholder="Filter running apps..." style="max-width:160px; font-size:0.75rem; padding:3px 8px; border-radius:6px; border:1px solid var(--border); background:var(--surface);" />
+          </div>
+          <div class="scroll-list" id="win-running-list" style="max-height:210px;">
+            ${runningApps.length ? runningApps.slice(0, 30).map((p: any) => `
+              <div class="list-row win-app-row" data-name="${esc(p.name)}">
+                <div>
+                  <div style="font-weight:600; font-size:0.82rem;">${esc(p.name)}</div>
+                  <div class="muted" style="font-size:0.7rem;">PID ${p.pid} · ${p.memory_mb} MB · CPU ${p.cpu_percent}%</div>
+                </div>
+                <div class="btn-row">
+                  <button class="j-btn j-btn-sm" data-focus-app="${esc(p.name)}">Focus</button>
+                  <button class="j-btn j-btn-sm j-btn-danger" data-close-app="${esc(p.name)}">Close</button>
+                </div>
+              </div>
+            `).join("") : `<div class="muted" style="padding:10px 0;">No active background user applications detected.</div>`}
+          </div>
         </div>
-        <div class="btn-row" style="margin-top:10px">
-          <button class="j-btn" id="w-lock">Lock Windows</button>
-          <button class="j-btn j-btn-danger" id="w-sleep">Sleep</button>
-          <button class="j-btn j-btn-danger" id="w-restart">Restart</button>
-          <button class="j-btn j-btn-danger" id="w-shutdown">Shutdown</button>
+
+        <!-- Open Windows Manager -->
+        <div class="glass-card">
+          <div class="card-title">Desktop Window Manager (${wins.length})</div>
+          <div class="scroll-list" style="max-height:190px;">
+            ${wins.slice(0, 20).map((w: any) => `
+              <div class="list-row">
+                <div style="max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:0.82rem;">
+                  <span style="color:${w.title === activeApp ? 'var(--positive)' : 'var(--text)'};">●</span>
+                  ${esc(w.title)}
+                </div>
+                <div class="btn-row">
+                  <button class="j-btn j-btn-sm" data-wact="focus" data-wt="${esc(w.title)}">Focus</button>
+                  <button class="j-btn j-btn-sm" data-wact="minimize" data-wt="${esc(w.title)}">Min</button>
+                  <button class="j-btn j-btn-sm" data-wact="maximize" data-wt="${esc(w.title)}">Max</button>
+                  <button class="j-btn j-btn-sm j-btn-danger" data-wact="close" data-wt="${esc(w.title)}">✕</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
         </div>
-        <div class="btn-row" style="margin-top:10px">
-          <button class="j-btn j-btn-primary" id="w-shot">Capture Screen</button>
-          <button class="j-btn j-btn-primary" id="w-analyze">Analyze Screen (Vision AI)</button>
+
+        <!-- Quick Application Launcher -->
+        <div class="glass-card">
+          <div class="card-title">Quick App Launcher (${installedApps.length || 'Discovered'} Apps)</div>
+          <div class="btn-row" style="margin-bottom:10px;">
+            ${topApps.map((a) => `<button class="j-btn j-btn-sm" data-launch-quick="${esc(a)}">${esc(a)}</button>`).join("")}
+          </div>
+          <div class="inline-form">
+            <input id="w-app-name" placeholder="Type app name (e.g. word, excel, antigravity, code, cmd)..." />
+            <button class="j-btn j-btn-primary" id="w-launch">Launch App</button>
+          </div>
         </div>
-        <div id="w-out" class="muted-note" style="margin-top:8px"></div>
       </div>
 
-      <div class="glass-card">
-        <div class="card-title">Launch Application & Window Manager</div>
-        <div class="inline-form">
-          <input id="w-app-name" placeholder="App name (e.g. notepad, calc, vscode)..." />
-          <button class="j-btn j-btn-primary" id="w-launch">Launch</button>
+      <!-- Right Column: Screen Preview, Office & Automations -->
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <!-- Screen Capture & Vision AI Preview -->
+        <div class="glass-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div class="card-title" style="margin:0;">Desktop Screen &amp; Vision AI</div>
+            <label style="display:flex; align-items:center; gap:6px; font-size:0.75rem; cursor:pointer;">
+              <input type="checkbox" id="win-preview-toggle" checked /> Show Preview
+            </label>
+          </div>
+          <div id="win-shot-container" style="background:#090d16; border:1px solid var(--border); border-radius:8px; overflow:hidden; min-height:160px; max-height:220px; display:flex; align-items:center; justify-content:center; position:relative;">
+            ${shotRes?.image_base64
+              ? `<img id="win-shot-img" src="data:image/png;base64,${shotRes.image_base64}" style="max-width:100%; max-height:220px; object-fit:contain; display:block;" />`
+              : `<span class="muted" id="win-shot-placeholder">Click 'Capture Screen' to preview</span>`}
+          </div>
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="j-btn j-btn-primary" id="w-shot">📸 Capture Screen</button>
+            <button class="j-btn j-btn-primary" id="w-analyze">🧠 Explain My Screen</button>
+            <button class="j-btn" id="w-read-selected">📋 Read Selected File</button>
+          </div>
+          <div id="w-out" class="muted-note" style="margin-top:8px; max-height:110px; overflow-y:auto; font-family:monospace; font-size:0.78rem; line-height:1.4;"></div>
         </div>
-        <div class="scroll-list" style="margin-top:8px">
-          ${wins.slice(0, 15).map((w: any) => `
-            <div class="list-row">
-              <span>${esc(w.title)}</span>
-              <div class="btn-row">
-                <button class="j-btn j-btn-sm" data-wact="focus" data-wt="${esc(w.title)}">Focus</button>
-                <button class="j-btn j-btn-sm" data-wact="minimize" data-wt="${esc(w.title)}">Min</button>
+
+        <!-- Office & Developer Automations -->
+        <div class="glass-card">
+          <div class="card-title">Office &amp; Developer Automations</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <button class="j-btn" id="w-act-word">📝 Write Report in Word</button>
+            <button class="j-btn" id="w-act-excel">📊 Create Excel Spreadsheet</button>
+            <button class="j-btn" id="w-act-flutter-run">📱 Run Flutter Application</button>
+            <button class="j-btn" id="w-act-flutter-err">🔍 Check Project Errors</button>
+            <button class="j-btn" id="w-act-antigravity">⚡ Open Project in Antigravity</button>
+            <button class="j-btn" id="w-act-search-google">🌐 Search Google</button>
+            <button class="j-btn" id="w-act-open-folder">📁 Open Folder</button>
+            <button class="j-btn" id="w-act-create-folder">🗂 Create Folder</button>
+          </div>
+        </div>
+
+        <!-- System Hardware & Power Controls -->
+        <div class="glass-card">
+          <div class="card-title">System &amp; Power Controls</div>
+          <div class="btn-row">
+            <button class="j-btn j-btn-sm" data-vol="down">Vol -</button>
+            <button class="j-btn j-btn-sm" data-vol="mute">Mute</button>
+            <button class="j-btn j-btn-sm" data-vol="up">Vol +</button>
+            <button class="j-btn j-btn-sm" data-setting="wifi">Wi-Fi</button>
+            <button class="j-btn j-btn-sm" data-setting="bluetooth">Bluetooth</button>
+            <button class="j-btn j-btn-sm" data-setting="display">Display</button>
+            <button class="j-btn j-btn-sm" data-setting="power">Power</button>
+            <button class="j-btn j-btn-sm" id="w-lock">🔒 Lock Windows</button>
+            <button class="j-btn j-btn-sm j-btn-danger" id="w-sleep">Sleep</button>
+            <button class="j-btn j-btn-sm j-btn-danger" id="w-restart">Restart</button>
+            <button class="j-btn j-btn-sm j-btn-danger" id="w-shutdown">Shutdown</button>
+          </div>
+        </div>
+
+        <!-- Automation Logs & Audit Feed -->
+        <div class="glass-card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <div class="card-title" style="margin:0;">Automation Audit Log</div>
+            <button class="j-btn j-btn-sm" id="w-clear-logs">Clear Logs</button>
+          </div>
+          <div class="scroll-list" id="win-logs-list" style="max-height:130px; font-size:0.75rem;">
+            ${logsRes.length ? logsRes.slice(0, 10).map((lg: any) => `
+              <div class="list-row" style="padding:3px 6px;">
+                <div>
+                  <span style="font-weight:600; color:var(--text);">${esc(lg.action_type)}</span>
+                  ${lg.application_name ? `<span class="muted">(${esc(lg.application_name)})</span>` : ''}
+                  <div class="muted" style="font-size:0.68rem;">${esc(lg.details || '')}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span class="muted" style="font-size:0.68rem;">${lg.duration_ms}ms</span>
+                  <span class="badge ${lg.status === 'success' ? 'badge-ok' : 'badge-warn'}">${esc(lg.status)}</span>
+                </div>
               </div>
-            </div>`).join("")}
+            `).join("") : `<div class="muted" style="padding:6px 0;">No automation actions recorded yet.</div>`}
+          </div>
         </div>
-        <div class="muted" style="margin-top:6px">Detected Start Menu Apps: ${apps.length}</div>
       </div>
     </div>
   `;
 
+  const outEl = container.querySelector("#w-out") as HTMLElement;
+  const setOut = (txt: string) => { if (outEl) outEl.textContent = txt; };
+
+  // ── Event Handlers ──────────────────────────────────────────────────────────
+
+  // Emergency Stop & Reset
+  container.querySelector("#win-estop-btn")?.addEventListener("click", async () => {
+    const res = await api("/api/windows/emergency-stop", "POST", {});
+    setOut("🛑 EMERGENCY STOP TRIGGERED: All automation halted immediately.");
+    renderWindows(container, confirmAction);
+  });
+
+  container.querySelector("#win-reset-estop-btn")?.addEventListener("click", async () => {
+    const res = await api("/api/windows/reset-emergency-stop", "POST", {});
+    setOut("Emergency stop cleared. Automation engine is ready.");
+    renderWindows(container, confirmAction);
+  });
+
+  container.querySelector("#win-cancel-btn")?.addEventListener("click", async () => {
+    const res = await api("/api/windows/cancel", "POST", {});
+    setOut("Active automation task cancelled.");
+    renderWindows(container, confirmAction);
+  });
+
+  container.querySelector("#win-refresh-btn")?.addEventListener("click", () => renderWindows(container, confirmAction));
+
+  // Running Process Filter
+  const procFilter = container.querySelector("#win-proc-filter") as HTMLInputElement;
+  procFilter?.addEventListener("input", () => {
+    const q = procFilter.value.toLowerCase().trim();
+    container.querySelectorAll(".win-app-row").forEach((row) => {
+      const name = (row.getAttribute("data-name") || "").toLowerCase();
+      (row as HTMLElement).style.display = (!q || name.includes(q)) ? "flex" : "none";
+    });
+  });
+
+  // Focus / Close Running Apps
+  container.querySelectorAll("[data-focus-app]").forEach((b) => b.addEventListener("click", async () => {
+    const appName = b.getAttribute("data-focus-app");
+    if (appName) {
+      const r = await api("/api/windows/window-action", "POST", { title: appName, action: "focus" });
+      setOut(r.ok ? `Focused ${appName}` : (r.error || `Could not focus ${appName}`));
+    }
+  }));
+
+  container.querySelectorAll("[data-close-app]").forEach((b) => b.addEventListener("click", () => {
+    const appName = b.getAttribute("data-close-app");
+    if (appName) {
+      confirmAction(`Confirm closing application '${appName}'?`, async () => {
+        const r = await api("/api/windows/close", "POST", { name: appName, confirmed: true });
+        setOut(r.ok ? `Closed ${appName}` : (r.error || `Failed to close ${appName}`));
+        setTimeout(() => renderWindows(container, confirmAction), 600);
+      });
+    }
+  }));
+
+  // Window Manager Actions
+  container.querySelectorAll("[data-wact]").forEach((b) => b.addEventListener("click", async () => {
+    const wt = b.getAttribute("data-wt");
+    const act = b.getAttribute("data-wact");
+    if (wt && act) {
+      const r = await api("/api/windows/window-action", "POST", { title: wt, action: act });
+      setOut(r.ok ? `Window ${act}: ${wt}` : r.error);
+    }
+  }));
+
+  // Quick App Launchers
+  container.querySelectorAll("[data-launch-quick]").forEach((b) => b.addEventListener("click", async () => {
+    const app = b.getAttribute("data-launch-quick");
+    if (app) {
+      setOut(`Launching ${app}...`);
+      const r = await api("/api/windows/launch", "POST", { name: app });
+      setOut(r.ok ? `✓ Launched ${r.launched || app}` : (r.error || `Could not launch ${app}`));
+      setTimeout(() => renderWindows(container, confirmAction), 1200);
+    }
+  }));
+
+  // Custom App Launcher
+  container.querySelector("#w-launch")?.addEventListener("click", async () => {
+    const name = (container.querySelector("#w-app-name") as HTMLInputElement).value.trim();
+    if (name) {
+      setOut(`Launching ${name}...`);
+      const r = await api("/api/windows/launch", "POST", { name });
+      setOut(r.ok ? `✓ Launched ${r.launched || name}` : (r.error || `Could not launch ${name}`));
+      setTimeout(() => renderWindows(container, confirmAction), 1200);
+    }
+  });
+
+  // Screen Capture & Vision AI
+  container.querySelector("#w-shot")?.addEventListener("click", async () => {
+    setOut("Capturing desktop screen...");
+    const r = await api("/api/windows/screenshot", "POST", {});
+    if (r.ok && r.image_base64) {
+      setOut(`✓ Screenshot saved: ${r.path} (${r.width}x${r.height})`);
+      const containerEl = container.querySelector("#win-shot-container");
+      if (containerEl) {
+        containerEl.innerHTML = `<img id="win-shot-img" src="data:image/png;base64,${r.image_base64}" style="max-width:100%; max-height:220px; object-fit:contain; display:block;" />`;
+      }
+    } else {
+      setOut(r.error || "Screenshot failed.");
+    }
+  });
+
+  container.querySelector("#w-analyze")?.addEventListener("click", async () => {
+    setOut("Analyzing active desktop screen with local Vision AI...");
+    const r = await api("/api/windows/analyze-screen", "POST", { question: "Explain what is displayed on my screen in detail." });
+    setOut(r.ok ? r.analysis : (r.error || "Vision AI analysis failed."));
+  });
+
+  container.querySelector("#w-read-selected")?.addEventListener("click", async () => {
+    setOut("Reading currently selected file or text...");
+    const r = await api("/api/windows/clipboard/read-selected", "POST", {});
+    if (r.ok) {
+      if (r.file_path) {
+        setOut(`File: ${r.file_name} (${r.file_path})\n\n${r.content}`);
+      } else {
+        setOut(`Selected text: ${r.selected_text}`);
+      }
+    } else {
+      setOut(r.error || "No file or text selected in current window.");
+    }
+  });
+
+  // Office & Developer Automations
+  container.querySelector("#w-act-word")?.addEventListener("click", async () => {
+    setOut("Generating executive report in Microsoft Word...");
+    const r = await api("/api/windows/office/word-report", "POST", { topic: "Project Performance & Autonomous Execution Summary" });
+    setOut(r.ok ? `✓ Created and opened Word report: ${r.document_path}` : (r.error || "Word creation failed."));
+  });
+
+  container.querySelector("#w-act-excel")?.addEventListener("click", async () => {
+    setOut("Creating formatted Excel spreadsheet with formulas and chart...");
+    const r = await api("/api/windows/office/excel", "POST", {
+      title: "Quarterly Budget & Automation Metrics",
+      headers: ["Department", "Allocation", "Spent", "Remaining", "Efficiency"],
+      rows: [
+        ["Engineering", 85000, 72000, 13000, "92%"],
+        ["Infrastructure", 42000, 39500, 2500, "88%"],
+        ["Security & Compliance", 28000, 24000, 4000, "95%"],
+        ["AI & Automation", 65000, 58000, 7000, "96%"],
+      ],
+      formulas: { "B": "=SUM(B2:B5)", "C": "=SUM(C2:C5)", "D": "=SUM(D2:D5)" },
+      create_chart: true,
+      chart_type: "bar",
+    });
+    setOut(r.ok ? `✓ Created and opened Excel spreadsheet: ${r.spreadsheet_path}` : (r.error || "Excel creation failed."));
+  });
+
+  container.querySelector("#w-act-flutter-run")?.addEventListener("click", async () => {
+    setOut("Starting Flutter application...");
+    const r = await api("/api/windows/developer/flutter-run", "POST", {});
+    setOut(r.ok ? `✓ Flutter launched: ${r.command} (Path: ${r.project_path})` : (r.error || "Flutter start failed."));
+  });
+
+  container.querySelector("#w-act-flutter-err")?.addEventListener("click", async () => {
+    setOut("Scanning project diagnostics and checking errors...");
+    const r = await api("/api/windows/developer/check-errors", "POST", {});
+    setOut(r.ok ? `Project Diagnostics (${r.project_type}):\n${r.diagnostics}` : (r.error || "Diagnostic check failed."));
+  });
+
+  container.querySelector("#w-act-antigravity")?.addEventListener("click", async () => {
+    setOut("Opening project in Antigravity...");
+    const r = await api("/api/windows/developer/open-ide", "POST", { ide: "antigravity" });
+    setOut(r.ok ? `✓ Opened project in Antigravity (${r.launched})` : (r.error || "Antigravity open failed."));
+  });
+
+  container.querySelector("#w-act-search-google")?.addEventListener("click", async () => {
+    const q = prompt("Enter Google search query:", "Windows application automation");
+    if (q) {
+      setOut(`Searching Google for '${q}'...`);
+      const r = await api("/api/windows/browser/search", "POST", { query: q });
+      setOut(r.ok ? `✓ Opened Google Search for '${q}'` : r.error);
+    }
+  });
+
+  container.querySelector("#w-act-open-folder")?.addEventListener("click", async () => {
+    const f = prompt("Folder to open (downloads, desktop, documents, or path):", "downloads");
+    if (f) {
+      const r = await api("/api/windows/folder/open", "POST", { folder: f });
+      setOut(r.ok ? `✓ Opened folder: ${r.opened}` : r.error);
+    }
+  });
+
+  container.querySelector("#w-act-create-folder")?.addEventListener("click", async () => {
+    const f = prompt("Enter new folder name:", "JARVIS_Automation_Workspace");
+    if (f) {
+      const r = await api("/api/windows/folder/create", "POST", { folder_name: f });
+      setOut(r.ok ? `✓ Created folder: ${r.created}` : r.error);
+    }
+  });
+
+  // System & Volume & Power
   container.querySelectorAll("[data-vol]").forEach((b) => b.addEventListener("click", () => api("/api/windows/volume", "POST", { action: b.getAttribute("data-vol") })));
   container.querySelectorAll("[data-setting]").forEach((b) => b.addEventListener("click", () => api("/api/windows/settings", "POST", { section: b.getAttribute("data-setting") })));
   container.querySelector("#w-lock")?.addEventListener("click", () => api("/api/windows/power", "POST", { action: "lock" }));
+
   (["sleep", "restart", "shutdown"] as const).forEach((act) => {
     container.querySelector(`#w-${act}`)?.addEventListener("click", () => {
       confirmAction(`Confirm Windows ${act.toUpperCase()}?`, async () => {
@@ -531,25 +906,12 @@ export async function renderWindows(container: HTMLElement, confirmAction: Confi
       });
     });
   });
-  container.querySelector("#w-launch")?.addEventListener("click", async () => {
-    const name = (container.querySelector("#w-app-name") as HTMLInputElement).value.trim();
-    if (name) {
-      const r = await api("/api/windows/launch", "POST", { name });
-      (container.querySelector("#w-out") as HTMLElement).textContent = r.ok ? `Launched ${r.launched}` : r.error;
-    }
-  });
-  container.querySelectorAll("[data-wact]").forEach((b) => b.addEventListener("click", () => {
-    api("/api/windows/window-action", "POST", { title: b.getAttribute("data-wt"), action: b.getAttribute("data-wact") });
-  }));
-  container.querySelector("#w-shot")?.addEventListener("click", async () => {
-    const r = await api("/api/windows/screenshot", "POST", {});
-    (container.querySelector("#w-out") as HTMLElement).textContent = r.ok ? `Saved screenshot: ${r.path}` : r.error;
-  });
-  container.querySelector("#w-analyze")?.addEventListener("click", async () => {
-    const out = container.querySelector("#w-out") as HTMLElement;
-    out.textContent = "Analyzing screen with local Vision model...";
-    const r = await api("/api/windows/analyze-screen", "POST", { question: "Describe what is on this screen." });
-    out.textContent = r.ok ? r.analysis : (r.error || "Vision model unavailable.");
+
+  // Clear Logs
+  container.querySelector("#w-clear-logs")?.addEventListener("click", async () => {
+    await api("/api/windows/clear-logs", "POST", {});
+    const listEl = container.querySelector("#win-logs-list");
+    if (listEl) listEl.innerHTML = `<div class="muted" style="padding:6px 0;">Logs cleared.</div>`;
   });
 }
 
@@ -690,6 +1052,18 @@ export async function renderCoding(container: HTMLElement): Promise<void> {
     </div>
 
     <div class="glass-card" style="margin-top:12px">
+      <div class="card-title">Inspect &amp; Edit Project File (Diff Preview)</div>
+      <div class="inline-form">
+        <input id="c-file-path" placeholder="Path to file (e.g. E:/project/AI/jarvis/README.md)" />
+        <button class="j-btn" id="c-load-file">Load File</button>
+        <button class="j-btn" id="c-diff-btn">Preview Diff</button>
+        <button class="j-btn j-btn-primary" id="c-apply-btn">Apply Edit</button>
+      </div>
+      <textarea id="c-file-content" rows="6" class="mono" placeholder="Loaded file content..."></textarea>
+      <pre id="c-diff-out" class="code-out"></pre>
+    </div>
+
+    <div class="glass-card" style="margin-top:12px">
       <div class="card-title">Repository, Git & Local Terminal / Compiler</div>
       <div class="inline-form">
         <input id="c-cmd" placeholder="Command (e.g. git status, python --version, pytest)..." />
@@ -709,6 +1083,32 @@ export async function renderCoding(container: HTMLElement): Promise<void> {
       input: (container.querySelector("#c-input") as HTMLTextAreaElement).value,
     });
     out.textContent = res.ok ? res.output : (res.error || "Local coding model unavailable.");
+  });
+  container.querySelector("#c-load-file")?.addEventListener("click", async () => {
+    const p = (container.querySelector("#c-file-path") as HTMLInputElement).value;
+    const res = await api("/api/coding/read-file", "POST", { path: p });
+    const ta = container.querySelector("#c-file-content") as HTMLTextAreaElement;
+    const diffOut = container.querySelector("#c-diff-out") as HTMLElement;
+    if (res.ok) {
+      ta.value = res.content;
+      diffOut.textContent = `Loaded ${res.path}`;
+    } else {
+      diffOut.textContent = res.error || "Failed to load file";
+    }
+  });
+  container.querySelector("#c-diff-btn")?.addEventListener("click", async () => {
+    const p = (container.querySelector("#c-file-path") as HTMLInputElement).value;
+    const content = (container.querySelector("#c-file-content") as HTMLTextAreaElement).value;
+    const res = await api("/api/coding/apply-edit", "POST", { path: p, content, confirmed: false });
+    (container.querySelector("#c-diff-out") as HTMLElement).textContent = res.diff || "(No changes)";
+  });
+  container.querySelector("#c-apply-btn")?.addEventListener("click", async () => {
+    const p = (container.querySelector("#c-file-path") as HTMLInputElement).value;
+    const content = (container.querySelector("#c-file-content") as HTMLTextAreaElement).value;
+    const res = await api("/api/coding/apply-edit", "POST", { path: p, content, confirmed: true });
+    (container.querySelector("#c-diff-out") as HTMLElement).textContent = res.applied
+      ? `✓ Saved changes to ${res.path}`
+      : (res.error || "Failed to apply edit");
   });
   container.querySelector("#c-exec")?.addEventListener("click", async () => {
     const out = container.querySelector("#c-term-out") as HTMLElement;

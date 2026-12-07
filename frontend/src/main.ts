@@ -246,7 +246,7 @@ function sendUserPrompt(text: string, mode: "chat" | "speech" = "chat"): void {
 ws.onMessage((msg) => {
   switch (msg.type) {
     case "connected":
-      appendTranscript("assistant", "JARVIS v3.0 Offline Cockpit online. How can I assist you?");
+      appendTranscript("assistant", "JARVIS v4.0 Offline Cockpit online. How can I assist you?");
       refreshHealthPill();
       break;
     case "state_change":
@@ -351,6 +351,8 @@ async function refreshHealthPill(): Promise<void> {
       audio.continuousMode = Boolean(cfg.continuous_mode);
       audio.wakeWord = cfg.wake_word || "hey jarvis";
       audio.wakeWordEnabled = Boolean(cfg.wake_word_enabled);
+      audio.volume = Number(cfg.volume ?? 100);
+      audio.inputDeviceId = cfg.input_device || "default";
       audio.setLanguage(cfg.stt_language || "auto");
       if (muteBtn) muteBtn.textContent = audio.muted ? "🔇" : "🔊";
       updateWakeToggleBtn();
